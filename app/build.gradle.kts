@@ -11,8 +11,9 @@ android {
         applicationId = "com.vp3viewer.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "3.0"
+        versionCode = 6
+        versionName = "3.1"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
@@ -39,6 +40,8 @@ android {
 }
 
 dependencies {
+    // ZIP, RAR, RAR5 ve 7z okumak için
+    implementation("me.zhanghai.android.libarchive:library:1.1.6")
     implementation("com.google.android.material:material:1.12.0")
     // Google Drive izni (OAuth) için; yükleme Drive REST ile yapılır
     implementation("com.google.android.gms:play-services-auth:21.3.0")

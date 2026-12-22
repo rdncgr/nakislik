@@ -16,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
 
@@ -24,8 +25,11 @@ class DetailActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_URI = "uri"
         const val EXTRA_NAME = "name"
+        /** Desen bir kategorideyse kategorinin adı */
+        const val EXTRA_CATEGORY = "category"
         private const val MENU_COPY = 1
         private const val MENU_ADD = 2
+        private const val MENU_DELETE = 3
         private const val MENU_FABRIC = 100
     }
 
@@ -155,12 +159,30 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
+    private val category get() = intent.getStringExtra(EXTRA_CATEGORY)
+
+    private fun delete() {
+        val c = category
+        MaterialAlertDialogBuilder(this)
+            .setMessage(if (c == null) "\"$name\" telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz." +
+                " Kategorilere eklediğiniz kopyalar durur." else "\"$name\" \"$c\" kategorisinden çıkarılsın mı?")
+            .setPositiveButton(if (c == null) "Sil" else "Çıkar") { _, _ ->
+                val ok = if (c == null) File(uri.path!!).delete() else {
+                    val store = Drive.store(this)
+                    Drive.state(this).removed(store, c, name)
+                    store.remove(c, name).also { Drive.schedule(this) }
+                }
+                if (ok) finish() else MaterialAlertDialogBuilder(this).setMessage("Dosya silinemedi.").setPositiveButton("Tamam", null).show()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
     private fun addToCategory() = CategoryDialogs(this).choose(listOf(uri to name)) {}
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         if (Formats.isEmbroidery(name)) {
             if (incoming) menu.add(0, MENU_COPY, 0, R.string.copy_usb) else menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         }
+        if (!incoming) menu.add(0, MENU_DELETE, 5, if (category == null) "Telefondan sil" else "Kategoriden çıkar")
         val sub = menu.addSubMenu("Kumaş rengi")
         for (f in Fabric.entries) sub.add(1, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == view.fabric
         sub.setGroupCheckable(1, true, true)
@@ -170,6 +192,7 @@ class DetailActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             android.R.id.home -> finish()
+            MENU_DELETE -> delete()
             MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {

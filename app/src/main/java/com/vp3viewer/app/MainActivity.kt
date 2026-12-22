@@ -41,8 +41,11 @@ class MainActivity : AppCompatActivity() {
         const val MENU_RENAME = 11
         const val MENU_DELETE = 12
         const val MENU_SHARE = 13
+        const val MENU_DELETE_FILES = 14
+        const val MENU_DELETE_FOLDER = 15
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
+        val SYSTEM_DIRS = setOf("Download", "Documents", "Pictures", "DCIM", "Movies", "Music", "Android")
         val TABS = mapOf(R.id.tab_phone to Tab.PHONE, R.id.tab_categories to Tab.CATEGORIES, R.id.tab_backup to Tab.BACKUP)
     }
 
@@ -57,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private val sharer = ShareHelper(this)
     private val drive = DriveConnect(this) { settingsChanged(); load() }
     private val dialogs = CategoryDialogs(this)
+    private val opener = OpenHelper(this, dialogs, ::extracted)
     private val store get() = Drive.store(this)
 
     private var tab = Tab.PHONE
@@ -132,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         fabric = prefs.fabric
         copier.restore(savedInstanceState)
         drive.restore(savedInstanceState)
+        opener.restore(savedInstanceState)
         tab = prefs.tab
         category = savedInstanceState?.getString("category")?.takeIf { it in store.list() }
         folder = savedInstanceState?.getString("folder")
@@ -159,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Chip>(R.id.chip_folders).setOnClickListener { showFolders(true) }
         findViewById<Chip>(R.id.chip_hoop).setOnClickListener { chooseHoop() }
         findViewById<Chip>(R.id.chip_sort).setOnClickListener { chooseSort() }
-        fab.setOnClickListener { if (category == null) newCategory() else pickFiles() }
+        fab.setOnClickListener { if (tab == Tab.PHONE) opener.pick() else if (category == null) newCategory() else pickFiles() }
         findViewById<View>(R.id.backup_restore).setOnClickListener { drive.restoreBackup() }
         findViewById<View>(R.id.backup_disconnect).setOnClickListener {
             confirm("Google Drive bağlantısı kesilsin mi?\n\nDrive'daki yedek ve telefondaki desenler silinmez; yeni desenler artık yedeklenmez.", "Kes") {
@@ -241,8 +246,9 @@ class MainActivity : AppCompatActivity() {
         val backup = tab == Tab.BACKUP
         findViewById<View>(R.id.page_list).visibility = if (backup) View.GONE else View.VISIBLE
         findViewById<View>(R.id.page_backup).visibility = if (backup) View.VISIBLE else View.GONE
-        fab.visibility = if (inCategories) View.VISIBLE else View.GONE
-        fab.text = if (category == null) "Yeni kategori" else "Desen ekle"
+        fab.visibility = if (backup) View.GONE else View.VISIBLE
+        fab.setIconResource(if (tab == Tab.PHONE) R.drawable.ic_open else R.drawable.ic_add)
+        fab.text = if (tab == Tab.PHONE) "Aç" else if (category == null) "Yeni kategori" else "Desen ekle"
         search.hint = if (inCategories && category == null) "Kategorilerde ara" else "Desenlerde ara"
         title = category ?: folder?.let { if (it in Device.roots(this).keys.map(File::getPath)) "Ana klasör" else folderName(File(it)) } ?: when (tab) {
             Tab.PHONE -> getString(R.string.app_name)
@@ -422,13 +428,65 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(button) { _, _ -> action() }.setNegativeButton("Vazgeç", null).show()
     }
 
-    private fun deleteCategory(c: String) = confirm(
-        "\"$c\" kategorisi ve içindeki ${store.designs(c).size} desen uygulamadan silinsin mi?\n\n" + keptNote(Drive.state(this).pending(store, c).size),
-        "Sil"
-    ) {
-        try { Drive.state(this).removedCategory(store, c); store.delete(c); Drive.schedule(this) } catch (e: Exception) { message(e.message ?: "Silinemedi") }
-        category = null
+    private fun deleteCategories(names: List<String>) {
+        val what = if (names.size == 1) "\"${names[0]}\" kategorisi" else "${names.size} kategori"
+        confirm("$what ve içindeki ${names.sumOf { store.designs(it).size }} desen uygulamadan silinsin mi?\n\n" +
+            keptNote(names.sumOf { Drive.state(this).pending(store, it).size }), "Sil") {
+            try {
+                for (c in names) { Drive.state(this).removedCategory(store, c); store.delete(c) }
+            } catch (e: Exception) { message(e.message ?: "Silinemedi") }
+            Drive.schedule(this)
+            category = null
+            changePlace()
+        }
+    }
+
+    // ---------- Telefondan silme ve ayıklama ----------
+
+    private fun deleteFiles(files: List<File>) {
+        val what = if (files.size == 1) "\"${files[0].name}\"" else "${files.size} desen"
+        confirm("$what telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz. Kategorilere eklediğiniz kopyalar durur.", "Sil") {
+            inBackground { files.filter { it.exists() && !it.delete() }.map { it.name } }
+        }
+    }
+
+    private fun deleteFolders(dirs: List<File>) {
+        val count = device.count { File(it.docId).parentFile in dirs }
+        val others = dirs.count { FileOps.others(it) > 0 }
+        val what = if (dirs.size == 1) "Bu klasördeki $count desen" else "${dirs.size} klasördeki $count desen"
+        confirm("$what telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz. Kategorilere eklediğiniz kopyalar durur." +
+            if (others > 0) "\n\nDesen olmayan dosyalar ve alt klasörler silinmez; bunları içeren klasörler de yerinde kalır." else "", "Sil") {
+            val roots = Device.roots(this).keys
+            inBackground {
+                // Telefonun kendi klasörleri (Download gibi) ve uygulama klasörleri boşalsa da kalsın
+                dirs.flatMap { d -> FileOps.deleteFolder(d, d in roots || roots.any { d.parentFile == it && d.name in SYSTEM_DIRS || d.startsWith(File(it, "Android")) }) }
+            }
+            folder = null
+        }
+    }
+
+    private fun inBackground(delete: () -> List<String>) = thread {
+        val failed = delete()
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            changePlace(false)
+            if (failed.isNotEmpty()) message("Silinemeyenler:\n" + failed.joinToString("\n"))
+        }
+    }
+
+    /** Ayıklanan desenlerin bulunduğu yeri açar. */
+    private fun extracted(dir: File?, c: String?) {
+        tab = if (dir != null) Tab.PHONE else Tab.CATEGORIES
+        prefs.tab = tab
+        category = c
+        val nested = dir != null && dir.listFiles().orEmpty().any { it.isDirectory }
+        folder = if (nested) null else dir?.path
+        if (dir != null) prefs.folders = true
+        // Seçili sekmeyi dinleyiciyi çağırmadan işaretle
+        findViewById<BottomNavigationView>(R.id.tabs).menu.findItem(TABS.entries.first { it.value == tab }.key).isChecked = true
         changePlace()
+        // Alt klasörler varsa hepsi bir arada görünsün: klasör listesini bu klasörle süz
+        if (nested) search.setText(dir!!.name)
     }
 
     private fun removeDesigns(c: String, names: List<String>) = confirm(
@@ -455,6 +513,7 @@ class MainActivity : AppCompatActivity() {
                 Intent(this, DetailActivity::class.java)
                     .putExtra(DetailActivity.EXTRA_URI, e.uri.toString())
                     .putExtra(DetailActivity.EXTRA_NAME, e.name)
+                    .putExtra(DetailActivity.EXTRA_CATEGORY, category)
             )
         }
     }
@@ -468,16 +527,20 @@ class MainActivity : AppCompatActivity() {
     private val selectionListener = object : AbsListView.MultiChoiceModeListener {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             selection = mode
+            if (shown.firstOrNull()?.isDir == true) { // klasörler ya da kategoriler: yalnızca silinebilir
+                menu.add(0, MENU_DELETE_FOLDER, 0, "Sil").setIcon(R.drawable.ic_delete).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                return true
+            }
             menu.add(0, MENU_SHARE, 0, R.string.share).setIcon(R.drawable.ic_share).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, MENU_COPY, 1, R.string.copy_usb).setIcon(R.drawable.ic_copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, MENU_ADD, 2, R.string.add_to_category).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             if (inCategories) menu.add(0, MENU_REMOVE, 3, "Kategoriden çıkar").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            else menu.add(0, MENU_DELETE_FILES, 3, "Telefondan sil").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             menu.add(0, MENU_ALL, 4, "Tümünü seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             return true
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
         override fun onItemCheckedStateChanged(mode: ActionMode, position: Int, id: Long, checked: Boolean) {
-            if (checked && shown[position].isDir) { grid.setItemChecked(position, false); return }
             mode.title = "${grid.checkedItemCount} seçili"
         }
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
@@ -485,10 +548,13 @@ class MainActivity : AppCompatActivity() {
                 for (i in shown.indices) if (!shown[i].isDir && !grid.isItemChecked(i)) grid.setItemChecked(i, true)
                 return true
             }
-            val files = shown.indices.filter { grid.isItemChecked(it) }.map { shown[it].uri to shown[it].name }
+            val chosen = shown.indices.filter { grid.isItemChecked(it) }.map { shown[it] }
+            val files = chosen.map { it.uri to it.name }
             mode.finish()
             when (item.itemId) {
                 MENU_SHARE -> sharer.ask(files)
+                MENU_DELETE_FILES -> deleteFiles(chosen.map { File(it.docId) })
+                MENU_DELETE_FOLDER -> if (inCategories) deleteCategories(chosen.map { it.name }) else deleteFolders(chosen.map { File(it.docId) })
                 MENU_COPY -> copier.start(files)
                 MENU_ADD -> dialogs.choose(files) { if (inCategories) load() }
                 MENU_REMOVE -> category?.let { c -> removeDesigns(c, files.map { it.second }) }
@@ -509,6 +575,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, MENU_RENAME, 1, "Adını değiştir")
             menu.add(0, MENU_DELETE, 1, "Kategoriyi sil")
         }
+        if (folder != null) menu.add(0, MENU_DELETE_FOLDER, 1, "Klasörü sil")
         val fabrics = menu.addSubMenu(0, 0, 4, "Kumaş rengi")
         for (f in Fabric.entries) fabrics.add(3, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == fabric
         fabrics.setGroupCheckable(3, true, true)
@@ -519,7 +586,8 @@ class MainActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (val id = item.itemId) {
             MENU_RENAME -> category?.let(::renameCategory)
-            MENU_DELETE -> category?.let(::deleteCategory)
+            MENU_DELETE -> category?.let { deleteCategories(listOf(it)) }
+            MENU_DELETE_FOLDER -> folder?.let { deleteFolders(listOf(File(it))) }
             MENU_REFRESH -> load()
             android.R.id.home -> goUp()
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
@@ -539,6 +607,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         copier.save(outState)
         drive.save(outState)
+        opener.save(outState)
         outState.putString("category", category)
         outState.putString("folder", folder)
     }
@@ -546,7 +615,8 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (copier.onResult(requestCode, resultCode, data) || drive.onResult(requestCode, resultCode, data)) return
+        if (copier.onResult(requestCode, resultCode, data) || drive.onResult(requestCode, resultCode, data) ||
+            opener.onResult(requestCode, resultCode, data)) return
         if (requestCode == REQ_FILES && resultCode == RESULT_OK && data != null) addPicked(data)
     }
 
@@ -611,7 +681,8 @@ class MainActivity : AppCompatActivity() {
             Sort.STITCHES -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.stitches ?: Int.MAX_VALUE }.then(byName)
         }
         val items = all.filter { e ->
-            (query.isEmpty() || plain(e.name).contains(plain(query))) &&
+            (query.isEmpty() || plain(e.name).contains(plain(query)) ||
+                e.isDir && e.place?.let { plain(it).contains(plain(query)) } == true) &&
                 (hoop == null || e.isDir || e.info?.let { it.ok && hoop.fit(it.w, it.h) != Hoop.Fit.NO } == true)
         }
         shown = try {
@@ -638,7 +709,7 @@ class MainActivity : AppCompatActivity() {
         }
         when {
             denied -> showEmpty("Telefonunuzdaki bütün nakış desenlerini burada gösterebilmem için dosyalara erişim izni gerekiyor.\n\n" +
-                "Açılan sayfada \"${getString(R.string.app_name)}\" için izni açıp geri dönün. Dosyalarınız yalnızca bu telefonda okunur.", "İzin ver") {
+                "Açılan sayfada \"${getString(R.string.app_name)}\" için izni açıp geri dönün. Dosyalarınız siz istemedikçe hiçbir yere gönderilmez.", "İzin ver") {
                 Device.askPermission(this, REQ_STORAGE)
             }
             all.isEmpty() && scanning -> empty.visibility = View.GONE

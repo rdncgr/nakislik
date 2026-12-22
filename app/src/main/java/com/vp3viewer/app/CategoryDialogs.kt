@@ -40,12 +40,16 @@ class CategoryDialogs(private val activity: Activity) {
 
     /** Kategori seçtirir (ya da yeni oluşturur) ve desenleri ekler. */
     fun choose(files: List<Pair<Uri, String>>, done: () -> Unit) {
-        if (files.isEmpty()) return
+        if (files.isNotEmpty()) pick { add(it, files, done) }
+    }
+
+    /** Var olan ya da yeni bir kategori seçtirir. */
+    fun pick(done: (String) -> Unit) {
         val names = store.list().sortedWith(Collator.getInstance(Locale("tr")))
-        if (names.isEmpty()) { create { add(it, files, done) }; return }
+        if (names.isEmpty()) { create(done); return }
         MaterialAlertDialogBuilder(activity).setTitle("Hangi kategoriye?")
             .setItems((names + "+ Yeni kategori…").toTypedArray()) { _, i ->
-                if (i < names.size) add(names[i], files, done) else create { add(it, files, done) }
+                if (i < names.size) done(names[i]) else create(done)
             }.setNegativeButton("Vazgeç", null).show()
     }
 

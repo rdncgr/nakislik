@@ -40,11 +40,11 @@ object Device {
 
     fun allowed(c: Context) =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-        else c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        else c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     fun askPermission(a: Activity, request: Int) {
         if (Build.VERSION.SDK_INT < 30) {
-            a.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), request)
+            a.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), request)
             return
         }
         try {
