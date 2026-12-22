@@ -1,70 +1,74 @@
 package com.vp3viewer.app
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.GridView
 import android.widget.ImageView
-import android.widget.SearchView
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import java.io.File
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private companion object {
-        const val REQ_TREE = 1
-        const val MENU_PICK = 1
+        const val REQ_FILES = 2
+        const val REQ_STORAGE = 3
         const val MENU_REFRESH = 2
         const val MENU_COPY = 3
         const val MENU_ALL = 4
-        const val MENU_SEARCH = 5
         const val MENU_ADD = 6
         const val MENU_REMOVE = 7
-        const val MENU_DRIVE = 8
-        const val MENU_NEW_CATEGORY = 9
-        const val MENU_ADD_FILES = 10
         const val MENU_RENAME = 11
         const val MENU_DELETE = 12
-        const val REQ_FILES = 2
-        const val MENU_SORT = 100
-        const val MENU_FILTER = 200
+        const val MENU_SHARE = 13
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
+        val TABS = mapOf(R.id.tab_phone to Tab.PHONE, R.id.tab_categories to Tab.CATEGORIES, R.id.tab_backup to Tab.BACKUP)
     }
 
     private lateinit var grid: GridView
     private lateinit var empty: View
     private lateinit var status: TextView
     private lateinit var progress: View
+    private lateinit var search: EditText
+    private lateinit var fab: ExtendedFloatingActionButton
     private lateinit var prefs: Prefs
     private val copier = CopyHelper(this)
-
-    private val drive = DriveConnect(this)
+    private val sharer = ShareHelper(this)
+    private val drive = DriveConnect(this) { settingsChanged(); load() }
     private val dialogs = CategoryDialogs(this)
     private val store get() = Drive.store(this)
 
-    /** Kategoriler sekmesi açık mı; açıksa [category] içine girilen kategoridir */
-    private var inCategories = false
+    private var tab = Tab.PHONE
+    private val inCategories get() = tab == Tab.CATEGORIES
+    /** Kategoriler sekmesinde içine girilen kategori */
     private var category: String? = null
+    /** Telefon sekmesinde içine girilen klasörün yolu */
+    private var folder: String? = null
     private var driveText = ""
 
-    private var treeUri: Uri? = null
-    /** Açılan klasörlerin yığını: (belge kimliği, görünen ad) */
-    private val stack = ArrayList<Pair<String, String>>()
+    /** Cihazda bulunan bütün desenler */
+    private var device = emptyList<Entry>()
     private var all = emptyList<Entry>()
     private var shown = emptyList<Entry>()
     private var query = ""
@@ -98,6 +102,9 @@ class MainActivity : Activity() {
 
         private fun describe(v: View, e: Entry) {
             val hoop = v.findViewById<TextView>(R.id.hoop)
+            val place = v.findViewById<TextView>(R.id.place)
+            place.text = e.place
+            place.visibility = if (e.place == null) View.GONE else View.VISIBLE
             val details = v.findViewById<TextView>(R.id.details)
             val i = e.info
             hoop.visibility = if (i?.ok == true) View.VISIBLE else View.GONE
@@ -117,76 +124,208 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        setSupportActionBar(findViewById(R.id.toolbar))
         prefs = Prefs(this)
         fabric = prefs.fabric
         copier.restore(savedInstanceState)
         drive.restore(savedInstanceState)
-        inCategories = prefs.categories
+        tab = prefs.tab
         category = savedInstanceState?.getString("category")?.takeIf { it in store.list() }
+        folder = savedInstanceState?.getString("folder")
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
-        findViewById<View>(R.id.tab_folder).setOnClickListener { switchTab(false) }
-        findViewById<View>(R.id.tab_categories).setOnClickListener { switchTab(true) }
-        markTab()
+        search = findViewById(R.id.search)
+        fab = findViewById(R.id.fab)
+
+        findViewById<BottomNavigationView>(R.id.tabs).apply {
+            selectedItemId = TABS.entries.first { it.value == tab }.key
+            setOnItemSelectedListener { switchTab(TABS.getValue(it.itemId)); true }
+            setOnItemReselectedListener { if (category != null || folder != null) goUp() else grid.smoothScrollToPosition(0) }
+        }
+        val clear = findViewById<View>(R.id.search_clear)
+        search.doAfterTextChanged {
+            query = it.toString().trim()
+            clear.visibility = if (it.isNullOrEmpty()) View.GONE else View.VISIBLE
+            refresh()
+        }
+        search.setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
+        clear.setOnClickListener { search.setText(""); hideKeyboard() }
+        findViewById<Chip>(R.id.chip_all).setOnClickListener { showFolders(false) }
+        findViewById<Chip>(R.id.chip_folders).setOnClickListener { showFolders(true) }
+        findViewById<Chip>(R.id.chip_hoop).setOnClickListener { chooseHoop() }
+        findViewById<Chip>(R.id.chip_sort).setOnClickListener { chooseSort() }
+        fab.setOnClickListener { if (category == null) newCategory() else pickFiles() }
+        findViewById<View>(R.id.backup_restore).setOnClickListener { drive.restoreBackup() }
+        findViewById<View>(R.id.backup_disconnect).setOnClickListener {
+            confirm("Google Drive bağlantısı kesilsin mi?\n\nDrive'daki yedek ve telefondaki desenler silinmez; yeni desenler artık yedeklenmez.", "Kes") {
+                Drive.disconnect(this)
+            }
+        }
 
         grid.adapter = adapter
         grid.setOnItemClickListener { _, _, pos, _ -> open(shown[pos]) }
         grid.choiceMode = AbsListView.CHOICE_MODE_MULTIPLE_MODAL
         grid.setMultiChoiceModeListener(selectionListener)
+        // Kaydırırken düğme kartların üstünü kapatmasın
+        grid.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(v: AbsListView, state: Int) { if (state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE) hideKeyboard() }
+            override fun onScroll(v: AbsListView, first: Int, visible: Int, total: Int) { if (first == 0) fab.extend() else fab.shrink() }
+        })
 
-        val saved = prefs.tree?.let(Uri::parse)
-        if (saved != null && contentResolver.persistedUriPermissions.any { it.uri == saved && it.isReadPermission }) {
-            setTree(saved)
+        changePlace(false)
+        if (prefs.driveAccount != null) {
+            drive.resume()
+            thread { if (Drive.pending(this) > 0) Drive.schedule(applicationContext) }
         }
-        loadCurrent()
-        if (prefs.driveAccount != null) thread { if (Drive.pending(this) > 0) Drive.schedule(applicationContext) }
     }
 
     override fun onStart() {
         super.onStart()
-        if (prefs.fabric != fabric) { // önizleme ekranında değişmiş olabilir
-            fabric = prefs.fabric
-            adapter.notifyDataSetChanged()
-            invalidateOptionsMenu()
-        }
+        if (prefs.fabric != fabric) settingsChanged() // önizleme ekranında değişmiş olabilir
         Drive.listener = ::updateDrive
         updateDrive()
     }
 
+    private var stopped = false
+    override fun onResume() {
+        super.onResume()
+        // İzin verilmiş ya da WhatsApp yeni bir dosya indirmiş olabilir
+        if (stopped && tab != Tab.BACKUP && selection == null) load()
+        stopped = false
+    }
+
     override fun onStop() {
         super.onStop()
+        stopped = true
         Drive.listener = null
     }
 
-    // ---------- Kategoriler ----------
+    private fun settingsChanged() {
+        fabric = prefs.fabric
+        adapter.notifyDataSetChanged()
+        invalidateOptionsMenu()
+        updateChips()
+    }
 
-    private fun switchTab(categories: Boolean) {
-        if (inCategories == categories && category == null) return
-        inCategories = categories
-        prefs.categories = categories
+    private fun hideKeyboard() {
+        if (!search.hasFocus()) return
+        search.clearFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
+    }
+
+    // ---------- Sekmeler ve yer ----------
+
+    private fun switchTab(t: Tab) {
+        if (t == tab) return
+        tab = t
+        prefs.tab = t
         category = null
-        markTab()
+        folder = null
         changePlace()
     }
 
-    private fun markTab() {
-        for ((id, on) in listOf(R.id.tab_folder to !inCategories, R.id.tab_categories to inCategories))
-            findViewById<Button>(id).apply {
-                alpha = if (on) 1f else 0.55f
-                setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-                paintFlags = if (on) paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
-                    else paintFlags and android.graphics.Paint.UNDERLINE_TEXT_FLAG.inv()
-                isSelected = on
-            }
+    /** Sekme, klasör ya da kategori değişti. */
+    private fun changePlace(clearSearch: Boolean = true) {
+        selection?.finish()
+        if (clearSearch) { query = ""; search.setText("") }
+        hideKeyboard()
+        val backup = tab == Tab.BACKUP
+        findViewById<View>(R.id.page_list).visibility = if (backup) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.page_backup).visibility = if (backup) View.VISIBLE else View.GONE
+        fab.visibility = if (inCategories) View.VISIBLE else View.GONE
+        fab.text = if (category == null) "Yeni kategori" else "Desen ekle"
+        search.hint = if (inCategories && category == null) "Kategorilerde ara" else "Desenlerde ara"
+        title = category ?: folder?.let { File(it).name } ?: when (tab) {
+            Tab.PHONE -> getString(R.string.app_name)
+            Tab.CATEGORIES -> "Kategoriler"
+            Tab.BACKUP -> "Yedek"
+        }
+        supportActionBar?.setDisplayHomeAsUpEnabled(category != null || folder != null)
+        supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_back)
+        invalidateOptionsMenu()
+        updateChips()
+        all = emptyList(); indexing = 0
+        if (backup) { loadToken++; updateDrive() } else { load(); grid.setSelection(0) }
     }
 
-    private fun changePlace() {
-        query = ""
-        invalidateOptionsMenu()
-        loadCurrent()
+    private fun updateChips() {
+        val phone = tab == Tab.PHONE
+        findViewById<Chip>(R.id.chip_all).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = !prefs.folders }
+        findViewById<Chip>(R.id.chip_folders).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = prefs.folders }
+        findViewById<Chip>(R.id.chip_hoop).apply {
+            visibility = if (inCategories && category == null) View.GONE else View.VISIBLE
+            isChecked = prefs.filter != null
+            text = (prefs.filter?.label ?: "Kasnak") + " ▾"
+        }
+        findViewById<Chip>(R.id.chip_sort).text = prefs.sort.label + " ▾"
     }
+
+    private fun showFolders(on: Boolean) {
+        if (prefs.folders != on || folder != null) { prefs.folders = on; folder = null; changePlace() } else updateChips()
+    }
+
+    private fun chooseHoop() {
+        updateChips() // dokunma çipi kendiliğinden işaretler
+        MaterialAlertDialogBuilder(this).setTitle("Hangi kasnağa sığanlar?")
+            .setSingleChoiceItems((listOf("Tüm desenler") + Hoop.entries.map { it.label + " mm" }).toTypedArray(), 1 + (prefs.filter?.ordinal ?: -1)) { d, i ->
+                prefs.filter = Hoop.entries.getOrNull(i - 1); d.dismiss(); optionChanged()
+            }.show()
+    }
+
+    private fun chooseSort() {
+        MaterialAlertDialogBuilder(this).setTitle("Sırala")
+            .setSingleChoiceItems(Sort.entries.map { it.label }.toTypedArray(), prefs.sort.ordinal) { d, i ->
+                prefs.sort = Sort.entries[i]; d.dismiss(); optionChanged()
+            }.show()
+    }
+
+    private fun optionChanged() { updateChips(); refresh(); Drive.schedule(this) }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        when {
+            category != null || folder != null -> goUp()
+            query.isNotEmpty() -> search.setText("")
+            else -> super.onBackPressed()
+        }
+    }
+
+    private fun goUp() { category = null; folder = null; changePlace() }
+
+    private fun newCategory() = dialogs.create { category = it; changePlace() }
+
+    // ---------- Telefon ----------
+
+    /** Bulunan desenlere "İndirilenler" gibi yer adı verir. */
+    private fun namePlaces(entries: List<Entry>, roots: Map<File, String>) {
+        for (e in entries) if (e.place == null) {
+            val dir = File(e.docId).parentFile ?: continue
+            e.place = roots[dir] ?: when {
+                "/com.whatsapp.w4b/" in e.docId -> "WhatsApp Business"
+                "/com.whatsapp/" in e.docId || dir.name.startsWith("WhatsApp") -> "WhatsApp"
+                dir.name == "Download" -> "İndirilenler"
+                dir.name == "Documents" -> "Belgeler"
+                else -> dir.name
+            }
+        }
+    }
+
+    private fun phoneView(roots: Map<File, String>): List<Entry> {
+        folder?.let { f -> return device.filter { File(it.docId).parent == f } }
+        if (!prefs.folders) return device
+        return device.groupBy { File(it.docId).parentFile!! }.map { (dir, list) ->
+            Entry(roots[dir] ?: dir.name, dir.path, Uri.EMPTY, true, 0, list.maxOf { it.modified }).also { e ->
+                e.note = "${list.size} desen"
+                e.place = roots.entries.firstOrNull { dir != it.key && dir.startsWith(it.key) }
+                    ?.let { (root, label) -> listOf(label, dir.parentFile!!.relativeTo(root).path).filter { it.isNotEmpty() }.joinToString("/") }
+            }
+        }
+    }
+
+    // ---------- Kategoriler ve yedek ----------
 
     private fun categoryNote(name: String): String {
         val total = store.designs(name).size
@@ -202,25 +341,48 @@ class MainActivity : Activity() {
             .map { Entry(it.name, it.name, Uri.fromFile(it), false, it.length(), it.lastModified()) }
     }
 
-    /** Drive durum yazısını ve kategori kartlarındaki sayıları tazeler. */
+    /** Drive durum yazısını, Yedek sayfasını ve kategori kartlarındaki sayıları tazeler. */
     private fun updateDrive() {
-        if (!inCategories) return
+        if (tab == Tab.PHONE) return
         val entries = all
         thread {
             val left = Drive.pending(this)
-            if (category == null) for (e in entries) if (e.isDir) e.note = categoryNote(e.name)
+            val total = store.list().sumOf { store.designs(it).size }
+            if (inCategories && category == null) for (e in entries) if (e.isDir) e.note = categoryNote(e.name)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 val error = prefs.driveError
                 driveText = when {
-                    prefs.driveAccount == null -> "Drive bağlı değil"
-                    left == 0 -> "Drive ✓"
-                    error != null -> "Drive: $left desen bekliyor. $error"
-                    else -> "Drive: $left desen yüklenecek"
+                    prefs.driveAccount == null -> "Yedek kapalı"
+                    left == 0 -> "Yedeklendi ✓"
+                    error != null -> "$left desen bekliyor. $error"
+                    else -> "$left desen yüklenecek"
                 }
-                refresh()
+                if (inCategories) refresh() else if (tab == Tab.BACKUP) showBackup(total, left, error)
             }
         }
+    }
+
+    private fun showBackup(total: Int, left: Int, error: String?) {
+        val account = prefs.driveAccount
+        fun text(id: Int, value: String?) = findViewById<TextView>(id).run { text = value; visibility = if (value == null) View.GONE else View.VISIBLE }
+        text(R.id.backup_title, when {
+            account == null -> "Desenlerinizi yedekleyin"
+            left == 0 -> "Bütün kategoriler yedeklendi"
+            else -> "$left desen yüklenmeyi bekliyor"
+        })
+        text(R.id.backup_text, if (account == null)
+            "Google Drive'a bağlandığınızda kategorileriniz ve içlerindeki desenler kendiliğinden yedeklenir. " +
+                "Telefonunuzu sıfırlar ya da değiştirirseniz aynı hesapla bağlanıp hepsini geri yüklersiniz."
+            else "$account\n$total desen, ${store.list().size} kategori")
+        text(R.id.backup_error, if (account == null) null else error)
+        findViewById<Button>(R.id.backup_main).apply {
+            text = if (account == null) "Google Drive'a bağlan" else "Şimdi yedekle"
+            setOnClickListener { if (prefs.driveAccount == null) drive.connect() else drive.uploadNow() }
+        }
+        for (id in listOf(R.id.backup_restore, R.id.backup_disconnect)) findViewById<View>(id).visibility = if (account == null) View.GONE else View.VISIBLE
+        text(R.id.backup_note, "Yalnızca kategorilere eklediğiniz desenler yedeklenir. Drive'da \"${DriveSync.ROOT}\" klasöründe dururlar. " +
+            "Uygulama Drive'ınızdaki diğer dosyaları göremez.\n\nKategoriden çıkardığınız desenler Drive'dan silinmez, ama geri yüklenmez.")
     }
 
     private fun pickFiles() {
@@ -237,7 +399,7 @@ class MainActivity : Activity() {
             u to (contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: u.lastPathSegment ?: "desen")
         }
-        if (files.isNotEmpty()) dialogs.add(c, files, ::loadCurrent)
+        if (files.isNotEmpty()) dialogs.add(c, files, ::load)
     }
 
     private fun renameCategory(c: String) = dialogs.askName("Kategorinin adı", c) { name ->
@@ -245,11 +407,11 @@ class MainActivity : Activity() {
         Drive.state(this).renameCategory(c, name)
         Drive.schedule(this)
         category = name
-        loadCurrent()
+        load()
     }
 
     private fun confirm(text: String, button: String, action: () -> Unit) {
-        android.app.AlertDialog.Builder(this).setMessage(text)
+        MaterialAlertDialogBuilder(this).setMessage(text)
             .setPositiveButton(button) { _, _ -> action() }.setNegativeButton("Vazgeç", null).show()
     }
 
@@ -257,7 +419,7 @@ class MainActivity : Activity() {
         "\"$c\" kategorisi ve içindeki ${store.designs(c).size} desen uygulamadan silinsin mi?\n\n" + keptNote(Drive.state(this).pending(store, c).size),
         "Sil"
     ) {
-        try { store.delete(c); Drive.state(this).forgetCategory(c) } catch (e: Exception) { message(e.message ?: "Silinemedi") }
+        try { Drive.state(this).removedCategory(store, c); store.delete(c); Drive.schedule(this) } catch (e: Exception) { message(e.message ?: "Silinemedi") }
         category = null
         changePlace()
     }
@@ -266,8 +428,9 @@ class MainActivity : Activity() {
         "${names.size} desen \"$c\" kategorisinden çıkarılsın mı?\n\n" +
             keptNote(Drive.state(this).pending(store, c).count { it.name in names }), "Çıkar"
     ) {
-        for (n in names) store.remove(c, n)
-        loadCurrent()
+        for (n in names) { Drive.state(this).removed(store, c, n); store.remove(c, n) }
+        Drive.schedule(this)
+        load()
     }
 
     private fun keptNote(notUploaded: Int) = "Telefondaki asıl dosyalar silinmez" + when {
@@ -277,13 +440,10 @@ class MainActivity : Activity() {
     }
 
     private fun open(e: Entry) {
+        hideKeyboard()
         when {
             e.isDir && inCategories -> { category = e.name; changePlace() }
-            e.isDir -> { stack.add(e.docId to e.name); loadCurrent() }
-            !Formats.isReadable(e.name) -> message(
-                "${e.name}\n\nBu formatın önizlemesi yok, ama creative expression 750 dosyayı açabilir. " +
-                    "Basılı tutarak seçip USB'ye kopyalayabilirsiniz."
-            )
+            e.isDir -> { folder = e.docId; changePlace() }
             else -> startActivity(
                 Intent(this, DetailActivity::class.java)
                     .putExtra(DetailActivity.EXTRA_URI, e.uri.toString())
@@ -293,7 +453,7 @@ class MainActivity : Activity() {
     }
 
     private fun message(text: String) {
-        android.app.AlertDialog.Builder(this).setMessage(text).setPositiveButton("Tamam", null).show()
+        MaterialAlertDialogBuilder(this).setMessage(text).setPositiveButton("Tamam", null).show()
     }
 
     // ---------- Çoklu seçim ----------
@@ -301,10 +461,11 @@ class MainActivity : Activity() {
     private val selectionListener = object : AbsListView.MultiChoiceModeListener {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             selection = mode
-            menu.add(0, MENU_COPY, 0, R.string.copy_usb).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            menu.add(0, MENU_ADD, 1, R.string.add_to_category).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-            if (inCategories) menu.add(0, MENU_REMOVE, 2, "Kategoriden çıkar").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-            menu.add(0, MENU_ALL, 3, "Tümünü seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            menu.add(0, MENU_SHARE, 0, R.string.share).setIcon(R.drawable.ic_share).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, MENU_COPY, 1, R.string.copy_usb).setIcon(R.drawable.ic_copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, MENU_ADD, 2, R.string.add_to_category).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            if (inCategories) menu.add(0, MENU_REMOVE, 3, "Kategoriden çıkar").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            menu.add(0, MENU_ALL, 4, "Tümünü seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             return true
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
@@ -313,17 +474,17 @@ class MainActivity : Activity() {
             mode.title = "${grid.checkedItemCount} seçili"
         }
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId == MENU_ALL) {
+                for (i in shown.indices) if (!shown[i].isDir && !grid.isItemChecked(i)) grid.setItemChecked(i, true)
+                return true
+            }
+            val files = shown.indices.filter { grid.isItemChecked(it) }.map { shown[it].uri to shown[it].name }
+            mode.finish()
             when (item.itemId) {
-                MENU_ALL -> for (i in shown.indices) if (!shown[i].isDir && !grid.isItemChecked(i)) grid.setItemChecked(i, true)
-                MENU_COPY, MENU_ADD, MENU_REMOVE -> {
-                    val files = shown.indices.filter { grid.isItemChecked(it) }.map { shown[it].uri to shown[it].name }
-                    mode.finish()
-                    when (item.itemId) {
-                        MENU_COPY -> copier.start(files)
-                        MENU_ADD -> dialogs.choose(files) { if (inCategories) loadCurrent() }
-                        else -> category?.let { c -> removeDesigns(c, files.map { it.second }) }
-                    }
-                }
+                MENU_SHARE -> sharer.ask(files)
+                MENU_COPY -> copier.start(files)
+                MENU_ADD -> dialogs.choose(files) { if (inCategories) load() }
+                MENU_REMOVE -> category?.let { c -> removeDesigns(c, files.map { it.second }) }
             }
             return true
         }
@@ -336,37 +497,11 @@ class MainActivity : Activity() {
     // ---------- Menü ----------
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        val search = SearchView(this)
-        search.queryHint = "Bu klasörde ara"
-        search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(q: String?) = false.also { search.clearFocus() }
-            override fun onQueryTextChange(q: String?): Boolean { query = q.orEmpty().trim(); refresh(); return true }
-        })
-        val item = menu.add(0, MENU_SEARCH, 0, "Ara").setIcon(R.drawable.ic_search).setActionView(search)
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
-        item.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-            override fun onMenuItemActionExpand(i: MenuItem) = true
-            override fun onMenuItemActionCollapse(i: MenuItem): Boolean { query = ""; refresh(); return true }
-        })
-        when {
-            !inCategories -> menu.add(0, MENU_PICK, 1, R.string.pick_folder)
-            category == null -> menu.add(0, MENU_NEW_CATEGORY, 1, "Yeni kategori")
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-            else -> {
-                menu.add(0, MENU_ADD_FILES, 1, "Desen ekle")
-                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-                menu.add(0, MENU_RENAME, 1, "Adını değiştir")
-                menu.add(0, MENU_DELETE, 1, "Kategoriyi sil")
-            }
+        if (tab == Tab.BACKUP) return true
+        if (category != null) {
+            menu.add(0, MENU_RENAME, 1, "Adını değiştir")
+            menu.add(0, MENU_DELETE, 1, "Kategoriyi sil")
         }
-        menu.add(0, MENU_DRIVE, 1, "Google Drive")
-        val sort = menu.addSubMenu(0, 0, 2, "Sırala")
-        for (s in Sort.entries) sort.add(1, MENU_SORT + s.ordinal, 0, s.label).isChecked = s == prefs.sort
-        sort.setGroupCheckable(1, true, true)
-        val filter = menu.addSubMenu(0, 0, 3, "Kasnağa sığanlar")
-        filter.add(2, MENU_FILTER, 0, "Tüm desenler").isChecked = prefs.filter == null
-        for (h in Hoop.entries) filter.add(2, MENU_FILTER + 1 + h.ordinal, 0, h.label + " mm").isChecked = h == prefs.filter
-        filter.setGroupCheckable(2, true, true)
         val fabrics = menu.addSubMenu(0, 0, 4, "Kumaş rengi")
         for (f in Fabric.entries) fabrics.add(3, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == fabric
         fabrics.setGroupCheckable(3, true, true)
@@ -376,149 +511,80 @@ class MainActivity : Activity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (val id = item.itemId) {
-            MENU_PICK -> pickFolder()
-            MENU_DRIVE -> drive.showDialog()
-            MENU_NEW_CATEGORY -> newCategory()
-            MENU_ADD_FILES -> pickFiles()
             MENU_RENAME -> category?.let(::renameCategory)
             MENU_DELETE -> category?.let(::deleteCategory)
-            MENU_REFRESH -> loadCurrent()
+            MENU_REFRESH -> load()
             android.R.id.home -> goUp()
-            in MENU_SORT until MENU_SORT + Sort.entries.size -> {
-                item.isChecked = true; prefs.sort = Sort.entries[id - MENU_SORT]; refresh()
-            }
-            in MENU_FILTER..MENU_FILTER + Hoop.entries.size -> {
-                item.isChecked = true; prefs.filter = Hoop.entries.getOrNull(id - MENU_FILTER - 1); refresh()
-            }
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
                 item.isChecked = true
-                fabric = Fabric.entries[id - MENU_FABRIC]
-                prefs.fabric = fabric
-                adapter.notifyDataSetChanged()
+                prefs.fabric = Fabric.entries[id - MENU_FABRIC]
+                settingsChanged()
+                Drive.schedule(this)
             }
             else -> return super.onOptionsItemSelected(item)
         }
         return true
     }
 
-    // ---------- Klasörler ----------
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        @Suppress("DEPRECATION")
-        if (if (inCategories) category != null else stack.size > 1) goUp() else super.onBackPressed()
-    }
-
-    private fun newCategory() = dialogs.create { category = it; changePlace() }
-
-    private fun goUp() {
-        if (inCategories) {
-            category = null
-            changePlace()
-        } else if (stack.size > 1) {
-            stack.removeAt(stack.size - 1)
-            loadCurrent()
-        }
-    }
-
-    private fun pickFolder() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        )
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQ_TREE)
-    }
+    // ---------- Listeleme ----------
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         copier.save(outState)
         drive.save(outState)
         outState.putString("category", category)
+        outState.putString("folder", folder)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (copier.onResult(requestCode, resultCode, data)) return
-        if (drive.onResult(requestCode, resultCode, data)) return
-        if (requestCode == REQ_FILES) { if (resultCode == RESULT_OK && data != null) addPicked(data); return }
-        val uri = data?.data
-        if (requestCode != REQ_TREE || resultCode != RESULT_OK || uri == null) return
-        // Önceki klasör izinlerini bırak, yenisini kalıcı hale getir
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        for (p in contentResolver.persistedUriPermissions) {
-            if (p.uri != uri) contentResolver.releasePersistableUriPermission(p.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        prefs.tree = uri.toString()
-        setTree(uri)
-        loadCurrent()
+        super.onActivityResult(requestCode, resultCode, data)
+        if (copier.onResult(requestCode, resultCode, data) || drive.onResult(requestCode, resultCode, data)) return
+        if (requestCode == REQ_FILES && resultCode == RESULT_OK && data != null) addPicked(data)
     }
 
-    private fun setTree(uri: Uri) {
-        treeUri = uri
-        stack.clear()
-        val rootId = DocumentsContract.getTreeDocumentId(uri)
-        stack.add(rootId to rootId.substringAfterLast(':').substringAfterLast('/').ifEmpty { "Klasör" })
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_STORAGE) return
+        // "Bir daha sorma" seçildiyse izin yalnızca uygulama ayarlarından verilebilir
+        if (!Device.allowed(this) && permissions.isNotEmpty() && !shouldShowRequestPermissionRationale(permissions[0]))
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        load()
     }
 
-    private fun loadCurrent() {
-        selection?.finish()
-        val tree = treeUri
-        val categories = inCategories
-        if (!categories && tree == null) {
-            loadToken++
-            all = emptyList(); shown = emptyList()
-            adapter.notifyDataSetChanged()
-            title = getString(R.string.app_name)
-            actionBar?.setDisplayHomeAsUpEnabled(false)
-            status.visibility = View.GONE
-            progress.visibility = View.GONE
-            showEmpty(getString(R.string.empty_hint), true)
+    private fun load() {
+        val token = ++loadToken
+        if (tab == Tab.BACKUP) { updateDrive(); return }
+        val phone = tab == Tab.PHONE
+        if (phone && !Device.allowed(this)) {
+            device = emptyList(); all = emptyList()
+            progress.visibility = View.INVISIBLE
+            refresh()
             return
         }
-        val (docId, name) = if (categories) "" to (category ?: "Kategoriler") else stack.last()
-        title = name
-        actionBar?.setDisplayHomeAsUpEnabled(if (categories) category != null else stack.size > 1)
         progress.visibility = View.VISIBLE
-        val token = ++loadToken
-
         thread {
-            val result = try { Result.success(if (categories) listCategories() else list(tree!!, docId)) } catch (e: Exception) { Result.failure(e) }
-            runOnUiThread {
+            fun show(list: List<Entry>, roots: Map<File, String>, last: Boolean) = runOnUiThread {
                 if (token != loadToken || isDestroyed) return@runOnUiThread
-                progress.visibility = View.GONE
-                all = result.getOrDefault(emptyList())
-                indexing = 0
+                if (last) progress.visibility = View.INVISIBLE
+                val same = phone && list.isNotEmpty() && list.map { it.key } == device.map { it.key }
+                if (phone) { if (!same) device = list; all = phoneView(roots) } else all = list
                 refresh()
-                grid.setSelection(0)
-                if (result.isFailure) {
-                    showEmpty("Klasör açılamadı. USB bellek çıkarılmış ya da klasör silinmiş olabilir.", true)
-                    return@runOnUiThread
+                if (last || !same) Library.index(this, if (phone) device else list) { left ->
+                    indexing = left
+                    if (!isDestroyed) refresh()
                 }
-                Library.index(this, all) { left -> indexing = left; if (!isDestroyed) refresh() }
-                updateDrive()
+                if (last) updateDrive()
             }
+            if (!phone) { show(listCategories(), emptyMap(), true); return@thread }
+            val roots = Device.roots(this)
+            val known = Device.known(this)
+            namePlaces(known, roots)
+            if (known.isNotEmpty()) show(known, roots, false)
+            val found = Device.scan(this)
+            namePlaces(found, roots)
+            show(found, roots, true)
         }
-    }
-
-    private fun list(tree: Uri, docId: String): List<Entry> {
-        val out = ArrayList<Entry>()
-        val cursor = contentResolver.query(
-            DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId),
-            arrayOf(
-                Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
-                Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED
-            ), null, null, null
-        ) ?: throw java.io.IOException()
-        cursor.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getString(0)
-                val n = c.getString(1) ?: continue
-                val isDir = c.getString(2) == Document.MIME_TYPE_DIR
-                if (n.startsWith(".") || !isDir && !Formats.isEmbroidery(n)) continue
-                out.add(Entry(n, id, DocumentsContract.buildDocumentUriUsingTree(tree, id), isDir, c.getLong(3), c.getLong(4)))
-            }
-        }
-        return out
     }
 
     /** "Çiçek" → "cicek": aramada büyük/küçük harf ve Türkçe karakter farkı gözetilmez. */
@@ -551,35 +617,41 @@ class MainActivity : Activity() {
 
         val designs = shown.count { !it.isDir }
         val total = all.count { !it.isDir }
-        status.visibility = if (all.isEmpty() && !inCategories) View.GONE else View.VISIBLE
-        status.text = buildString {
+        val scanning = progress.visibility == View.VISIBLE
+        val denied = tab == Tab.PHONE && !Device.allowed(this)
+        val inFolders = tab == Tab.PHONE && prefs.folders && folder == null
+        findViewById<View>(R.id.search_bar).visibility = if (denied) View.GONE else View.VISIBLE
+        status.text = if (denied) "" else buildString {
             if (inCategories && category == null) append("${all.size} kategori")
+            else if (inFolders) append("${all.size} klasör, ${device.size} desen")
             else append(if (designs == total) "$total desen" else "$designs / $total desen")
-            if (hoop != null) append("  ·  ${hoop.label} mm kasnağa sığanlar")
             if (inCategories && driveText.isNotEmpty()) append("  ·  $driveText")
-            if (indexing > 0) append("  ·  $indexing dosya inceleniyor…")
+            if (scanning && tab == Tab.PHONE) append("  ·  aranıyor…")
+            else if (indexing > 0) append("  ·  $indexing dosya inceleniyor…")
         }
         when {
-            !inCategories && treeUri == null -> {}
-            all.isEmpty() && inCategories -> showEmpty(
-                if (category == null) "Henüz kategori yok.\n\nBir kategori oluşturun, sonra Klasör sekmesinde desenlere basılı tutup \"Kategoriye ekle\" deyin."
-                else "Bu kategoride desen yok.", true)
-            all.isEmpty() -> showEmpty(getString(R.string.no_files), stack.size == 1)
-            shown.isEmpty() && indexing == 0 -> showEmpty("Aramaya ya da filtreye uyan desen yok.", false)
+            denied -> showEmpty("Telefonunuzdaki bütün nakış desenlerini burada gösterebilmem için dosyalara erişim izni gerekiyor.\n\n" +
+                "Açılan sayfada \"${getString(R.string.app_name)}\" için izni açıp geri dönün. Dosyalarınız yalnızca bu telefonda okunur.", "İzin ver") {
+                Device.askPermission(this, REQ_STORAGE)
+            }
+            all.isEmpty() && scanning -> empty.visibility = View.GONE
+            all.isEmpty() && inCategories && category == null -> showEmpty(
+                "Henüz kategori yok.\n\nBir kategori oluşturun, sonra Telefon sekmesinde desenlere basılı tutup \"Kategoriye ekle\" deyin.")
+            all.isEmpty() && inCategories -> showEmpty("Bu kategoride desen yok.")
+            all.isEmpty() -> showEmpty("Bu telefonda nakış deseni bulunamadı.\n\nVP3, PES, DST, JEF, HUS, EXP ve makinenizin açtığı diğer dosyalar " +
+                "indirildiğinde burada görünür.", "Yeniden ara") { load() }
+            shown.isEmpty() && indexing == 0 -> showEmpty("Aramaya ya da filtreye uyan desen yok.")
             else -> empty.visibility = View.GONE
         }
     }
 
-    private fun showEmpty(text: String, showButton: Boolean) {
+    private fun showEmpty(text: String, button: String? = null, action: () -> Unit = {}) {
         empty.visibility = View.VISIBLE
         findViewById<TextView>(R.id.empty_text).text = text
-        findViewById<Button>(R.id.pick_button).apply {
-            visibility = if (showButton) View.VISIBLE else View.GONE
-            when {
-                !inCategories -> { setText(R.string.pick_folder); setOnClickListener { pickFolder() } }
-                category == null -> { this.text = "Kategori oluştur"; setOnClickListener { newCategory() } }
-                else -> { this.text = "Desen ekle"; setOnClickListener { pickFiles() } }
-            }
+        findViewById<Button>(R.id.empty_button).apply {
+            visibility = if (button == null) View.GONE else View.VISIBLE
+            this.text = button
+            setOnClickListener { action() }
         }
     }
 }

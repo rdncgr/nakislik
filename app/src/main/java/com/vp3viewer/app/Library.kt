@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import android.widget.ImageView
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -22,6 +23,8 @@ class Entry(
     @Volatile var info: Info? = null
     /** Klasör kartında ad altında görünen yazı */
     @Volatile var note: String? = null
+    /** Dosyanın bulunduğu yer, örneğin "İndirilenler" */
+    @Volatile var place: String? = null
     val key: String by lazy {
         MessageDigest.getInstance("SHA-1").digest("$uri|$size|$modified".toByteArray())
             .joinToString("") { "%02x".format(it) }
@@ -164,13 +167,17 @@ object Library {
 /** Kullanıcı tercihleri. */
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("prefs", Context.MODE_PRIVATE)
-    var tree: String?
-        get() = p.getString("tree", null)
-        set(v) = p.edit().putString("tree", v).apply()
-    /** true: Kategoriler sekmesi açık */
-    var categories: Boolean
-        get() = p.getBoolean("categories", false)
-        set(v) = p.edit().putBoolean("categories", v).apply()
+    var tab: Tab
+        get() = Tab.entries.firstOrNull { it.name == p.getString("tab", null) } ?: Tab.PHONE
+        set(v) = p.edit().putString("tab", v.name).apply()
+    /** Telefon sekmesinde desenler klasörlere ayrılmış mı */
+    var folders: Boolean
+        get() = p.getBoolean("folders", false)
+        set(v) = p.edit().putBoolean("folders", v).apply()
+    /** Yeni bağlanıldı, yedeğin geri yüklenip yüklenmeyeceği henüz belli değil */
+    var restorePending: Boolean
+        get() = p.getBoolean("restorePending", false)
+        set(v) = p.edit().putBoolean("restorePending", v).apply()
     /** Bağlı Google hesabı; null ise Drive kapalı */
     var driveAccount: String?
         get() = p.getString("driveAccount", null)
@@ -194,7 +201,17 @@ class Prefs(context: Context) {
     var filter: Hoop?
         get() = Hoop.entries.firstOrNull { it.name == p.getString("filter", null) }
         set(v) = p.edit().putString("filter", v?.name).apply()
+
+    /** Drive yedeğine giren ayarlar */
+    fun settings(): JSONObject = JSONObject().put("kumas", fabric.name).put("sirala", sort.name).put("kasnak", filter?.name ?: "")
+    fun apply(j: JSONObject) {
+        Fabric.entries.firstOrNull { it.name == j.optString("kumas") }?.let { fabric = it }
+        Sort.entries.firstOrNull { it.name == j.optString("sirala") }?.let { sort = it }
+        filter = Hoop.entries.firstOrNull { it.name == j.optString("kasnak") }
+    }
 }
+
+enum class Tab { PHONE, CATEGORIES, BACKUP }
 
 enum class Sort(val label: String) {
     NAME("Ada göre"), DATE("En yeni önce"), SIZE("Küçükten büyüğe"), STITCHES("Dikiş sayısına göre")

@@ -1,13 +1,13 @@
 package com.vp3viewer.app
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.webkit.MimeTypeMap
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.IOException
 import kotlin.concurrent.thread
 
@@ -40,7 +40,7 @@ class CopyHelper(private val activity: Activity) {
     private fun copy(tree: Uri, files: List<Pair<Uri, String>>) {
         val target = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         Prefs(activity).usb = target.toString()
-        val dialog = AlertDialog.Builder(activity).setTitle("Kopyalanıyor")
+        val dialog = MaterialAlertDialogBuilder(activity).setTitle("Kopyalanıyor")
             .setMessage("0 / ${files.size}").setCancelable(false).show()
         thread {
             val failed = ArrayList<String>()
@@ -74,7 +74,7 @@ class CopyHelper(private val activity: Activity) {
                     append("\n\nUSB belleği çıkarmadan önce telefonun bildirimlerinden \"Çıkar\" seçeneğini kullanın. ")
                     append("Makine yalnızca FAT32 biçimli USB bellekleri okur.")
                 }
-                AlertDialog.Builder(activity).setTitle(if (failed.isEmpty()) "Tamamlandı" else "Eksik tamamlandı")
+                MaterialAlertDialogBuilder(activity).setTitle(if (failed.isEmpty()) "Tamamlandı" else "Eksik tamamlandı")
                     .setMessage(text).setPositiveButton("Tamam", null).show()
             }
         }

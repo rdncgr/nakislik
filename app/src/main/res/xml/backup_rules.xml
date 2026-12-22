@@ -1,0 +1,5 @@
+<!-- Drive kaydı yeni telefona taşınırsa uygulama eksik desenleri "yüklendi" sanır -->
+<full-backup-content>
+    <exclude domain="file" path="drive.json" />
+    <exclude domain="sharedpref" path="prefs.xml" />
+</full-backup-content>

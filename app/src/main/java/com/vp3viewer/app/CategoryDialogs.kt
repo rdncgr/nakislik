@@ -1,13 +1,13 @@
 package com.vp3viewer.app
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.net.Uri
 import android.text.InputType
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.Collator
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -22,13 +22,13 @@ class CategoryDialogs(private val activity: Activity) {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
-        val d = AlertDialog.Builder(activity).setTitle(title)
+        val d = MaterialAlertDialogBuilder(activity).setTitle(title)
             .setView(FrameLayout(activity).apply { setPadding(pad, pad / 2, pad, 0); addView(input) })
             .setPositiveButton("Kaydet", null).setNegativeButton("Vazgeç", null).create()
         d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         d.show()
         input.requestFocus()
-        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             val name = input.text.toString().trim()
             val problem = store.problemWith(name, current)
             if (problem != null) { input.error = problem; return@setOnClickListener }
@@ -43,14 +43,14 @@ class CategoryDialogs(private val activity: Activity) {
         if (files.isEmpty()) return
         val names = store.list().sortedWith(Collator.getInstance(Locale("tr")))
         if (names.isEmpty()) { create { add(it, files, done) }; return }
-        AlertDialog.Builder(activity).setTitle("Hangi kategoriye?")
+        MaterialAlertDialogBuilder(activity).setTitle("Hangi kategoriye?")
             .setItems((names + "+ Yeni kategori…").toTypedArray()) { _, i ->
                 if (i < names.size) add(names[i], files, done) else create { add(it, files, done) }
             }.setNegativeButton("Vazgeç", null).show()
     }
 
     fun add(category: String, files: List<Pair<Uri, String>>, done: () -> Unit) {
-        val dialog = AlertDialog.Builder(activity).setTitle("Ekleniyor").setMessage("0 / ${files.size}").setCancelable(false).show()
+        val dialog = MaterialAlertDialogBuilder(activity).setTitle("Ekleniyor").setMessage("0 / ${files.size}").setCancelable(false).show()
         thread {
             var added = 0
             var same = 0
@@ -74,7 +74,7 @@ class CategoryDialogs(private val activity: Activity) {
                 val text = "\"$category\" kategorisine $added desen eklendi." +
                     if (same > 0) " $same desen zaten vardı." else ""
                 if (failed.isEmpty()) Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
-                else AlertDialog.Builder(activity).setMessage(text + "\n\nEklenemeyenler:\n" + failed.joinToString("\n"))
+                else MaterialAlertDialogBuilder(activity).setMessage(text + "\n\nEklenemeyenler:\n" + failed.joinToString("\n"))
                     .setPositiveButton("Tamam", null).show()
                 done()
             }

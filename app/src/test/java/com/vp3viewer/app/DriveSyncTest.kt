@@ -15,10 +15,11 @@ import java.nio.file.Files
 
 /** Yükleme mantığını bellekte çalışan sahte bir Drive sunucusuyla dener. */
 class DriveSyncTest {
-    private class Node(val id: String, var name: String, val parent: String?, val data: ByteArray?, var trashed: Boolean = false)
+    private class Node(val id: String, var name: String, val parent: String?, var data: ByteArray?, var trashed: Boolean = false)
 
     private val nodes = LinkedHashMap<String, Node>()
     private var uploads = 0
+    private var corrupt = false
     private var failWith: Pair<Int, String>? = null
     private lateinit var server: ServerSocket
     private lateinit var dir: File
@@ -50,7 +51,7 @@ class DriveSyncTest {
         java.io.DataInputStream(input).readFully(body)
         val (code, out) = try { handle(method, target.substringBefore('?'), target.substringAfter('?', ""), headers, body) }
         catch (e: Throwable) { e.printStackTrace(); 500 to "{}" }
-        val b = out.toByteArray()
+        val b = if ("alt=media" in target) out.toByteArray(Charsets.ISO_8859_1) else out.toByteArray()
         c.getOutputStream().apply {
             write("HTTP/1.1 $code X\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(b); flush()
         }
@@ -82,7 +83,7 @@ class DriveSyncTest {
             val i = q["pageToken"]?.toInt() ?: 0
             val r = JSONObject().put("files", JSONArray(found.drop(i).take(1).map {
                 JSONObject().put("id", it.id).put("name", it.name).apply {
-                    if (it.data != null) put("md5Checksum", md5(it.data)) else put("mimeType", DriveApi.FOLDER)
+                    if (it.data != null) put("md5Checksum", md5(it.data!!)) else put("mimeType", DriveApi.FOLDER)
                 }
             }))
             if (i + 1 < found.size) r.put("nextPageToken", "${i + 1}")
@@ -93,12 +94,15 @@ class DriveSyncTest {
             return 200 to JSONObject().put("id", add(m.getString("name"), m.optJSONArray("parents")?.getString(0), null).id).toString()
         }
         val n = nodes[path.substringAfterLast('/')] ?: return 404 to "{}"
+        if (path.startsWith("/upload/")) { n.data = body; return 200 to "{}" }
+        if (q["alt"] == "media") return 200 to String(if (corrupt) byteArrayOf(9) else n.data!!, Charsets.ISO_8859_1)
         if (h["x-http-method-override"] == "PATCH") n.name = JSONObject(String(body, Charsets.UTF_8)).getString("name")
         return 200 to JSONObject().put("id", n.id).put("name", n.name).put("trashed", n.trashed).toString()
     }
 
-    private fun sync() = DriveSync(store, state, DriveApi("jeton", "http://127.0.0.1:${server.localPort}")).run()
-    private fun tree() = nodes.values.filter { it.data != null && !it.trashed }.map { nodes[it.parent]!!.name + "/" + it.name }.sorted()
+    private val api get() = DriveApi("jeton", "http://127.0.0.1:${server.localPort}")
+    private fun sync(settings: String? = null) = DriveSync(store, state, api, settings?.let(::JSONObject)).run()
+    private fun tree() = nodes.values.filter { it.data != null && !it.trashed && it.name != DriveSync.BACKUP }.map { nodes[it.parent]!!.name + "/" + it.name }.sorted()
 
     @Test fun uploadsIntoCategoryFoldersOnce() {
         store.create("Çiçekler"); store.create("Boş")
@@ -124,7 +128,7 @@ class DriveSyncTest {
         store.add("A", "x.vp3", byteArrayOf(2)); File(dir, "kategoriler/A/x.vp3").setLastModified(1000)
         sync()
         assertEquals(listOf("A/x (2).vp3", "A/x.vp3"), tree())
-        store.delete("A"); state.forgetCategory("A"); sync()
+        state.removedCategory(store, "A"); store.delete("A"); sync()
         assertEquals(2, tree().size)
     }
 
@@ -156,6 +160,87 @@ class DriveSyncTest {
         fail(403, "{\"reason\":\"storageQuotaExceeded\"}").let { assertFalse(it.retry); assertTrue("yer" in it.message!!) }
         failWith = null
         assertEquals(1, sync())
+    }
+
+    /** Telefon sıfırlandı: uygulamanın bütün verisi gitti. */
+    private fun newPhone() {
+        store = CategoryStore(File(dir, "yeni${System.nanoTime()}/kategoriler"))
+        state = DriveState(File(dir, "yeni-${System.nanoTime()}.json"))
+    }
+    private fun restore() = DriveRestore(store, state, api).let { r -> r.find().also { r.run(it) } }
+    private fun local() = store.list().flatMap { c -> store.designs(c).map { "$c/${it.name}" } }.sorted()
+
+    @Test fun restoresEverythingOnNewPhone() {
+        store.create("Çiçekler"); store.create("Boş"); store.create("Eski")
+        store.add("Çiçekler", "gül.vp3", byteArrayOf(1, 13, 10, -1, 0)); store.add("Eski", "a.pes", byteArrayOf(2))
+        sync("""{"kumas":"NAVY"}""")
+        store.rename("Eski", "Yeni"); state.renameCategory("Eski", "Yeni"); sync()
+        newPhone()
+        val found = restore()
+        assertEquals(3, found.categories); assertEquals(2, found.designs)
+        assertEquals("NAVY", found.settings!!.getString("kumas"))
+        assertEquals(setOf("Boş", "Yeni", "Çiçekler"), store.list().toSet())
+        assertEquals(listOf("Yeni/a.pes", "Çiçekler/gül.vp3"), local())
+        assertArrayEquals(byteArrayOf(1, 13, 10, -1, 0), store.file("Çiçekler", "gül.vp3").readBytes())
+        assertEquals(0, sync()); assertEquals(3, uploads) // iki desen + yedek.json
+        assertTrue(restore().isEmpty)
+    }
+
+    @Test fun deletedDesignsStayDeleted() {
+        store.create("A"); store.create("B")
+        store.add("A", "x.vp3", byteArrayOf(1)); store.add("A", "y.vp3", byteArrayOf(2)); store.add("B", "z.vp3", byteArrayOf(3)); sync()
+        state.removed(store, "A", "x.vp3"); store.remove("A", "x.vp3")
+        state.removed(store, "A", "y.vp3"); store.remove("A", "y.vp3")
+        state.removedCategory(store, "B"); store.delete("B")
+        sync()
+        // y yeniden eklendi: artık silinmiş sayılmaz
+        store.add("A", "y.vp3", byteArrayOf(2)); sync()
+        assertEquals(3, tree().size)
+        newPhone(); restore()
+        assertEquals(listOf("A"), store.list()); assertEquals(listOf("A/y.vp3"), local())
+    }
+
+    @Test fun recreatedCategoryKeepsOldDesignsDeleted() {
+        store.create("B"); store.add("B", "z.vp3", byteArrayOf(3)); sync()
+        state.removedCategory(store, "B"); store.delete("B"); sync()
+        store.create("B"); store.add("B", "w.vp3", byteArrayOf(4)); sync()
+        newPhone(); restore()
+        assertEquals(listOf("B/w.vp3"), local())
+    }
+
+    @Test fun restoresBackupOfVersion22AndMergesWithLocal() {
+        store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); store.add("A", "y.vp3", byteArrayOf(2)); sync()
+        nodes.values.filter { it.name == DriveSync.BACKUP }.forEach { it.trashed = true }
+        newPhone()
+        store.create("a"); store.add("a", "x.vp3", byteArrayOf(7)); store.add("a", "ayni.vp3", byteArrayOf(2))
+        assertEquals(1, restore().designs)
+        assertEquals(listOf("a/ayni.vp3", "a/x (2).vp3", "a/x.vp3"), local())
+    }
+
+    @Test fun corruptDownloadIsNotSavedAndRetryGetsOnlyMissing() {
+        store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); store.add("A", "y.vp3", byteArrayOf(2)); sync()
+        newPhone()
+        corrupt = true
+        try { restore(); fail() } catch (e: DriveException) { assertTrue(e.retry) }
+        assertEquals(emptyList<String>(), local())
+        corrupt = false
+        store.add("A", "x.vp3", byteArrayOf(1))
+        assertEquals(1, restore().designs)
+        assertEquals(2, local().size)
+    }
+
+    @Test fun settingsAreUploadedOnlyWhenGivenAndChanged() {
+        store.create("A"); sync("""{"kumas":"RED"}""")
+        newPhone(); store.create("A"); sync(null) // geri yükleme kararı verilmedi
+        assertEquals("RED", DriveRestore(store, state, api).find().settings!!.getString("kumas"))
+        sync("""{"kumas":"GRAY"}""")
+        assertEquals("GRAY", DriveRestore(store, state, api).find().settings!!.getString("kumas"))
+        assertEquals(1, nodes.values.count { it.name == DriveSync.BACKUP })
+    }
+
+    @Test fun nothingToRestoreWithoutBackup() {
+        assertTrue(DriveRestore(store, state, api).find().isEmpty)
+        assertEquals(0, nodes.size)
     }
 
     @Test fun categoryRules() {

@@ -1,7 +1,5 @@
 package com.vp3viewer.app
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -11,15 +9,17 @@ import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class DetailActivity : Activity() {
+class DetailActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_URI = "uri"
@@ -34,14 +34,17 @@ class DetailActivity : Activity() {
     private lateinit var view: DesignView
     private val copier = CopyHelper(this)
     /** WhatsApp gibi başka bir uygulamadan mı açıldı */
-    private val incoming get() = intent.action == Intent.ACTION_VIEW
+    private val incoming get() = intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
-        actionBar?.setDisplayHomeAsUpEnabled(true)
+        setSupportActionBar(findViewById(R.id.toolbar))
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
         copier.restore(savedInstanceState)
-        val source = if (incoming) intent.data else intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
+        @Suppress("DEPRECATION")
+        val source = if (incoming) (if (intent.action == Intent.ACTION_SEND) intent.getParcelableExtra(Intent.EXTRA_STREAM) else intent.data)
+            ?.takeIf { it.scheme == "content" } else intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
         if (source == null) { finish(); return }
         uri = source
         name = intent.getStringExtra(EXTRA_NAME) ?: ""
@@ -64,6 +67,7 @@ class DetailActivity : Activity() {
                 title = name
                 if (incoming && !Formats.isEmbroidery(name)) { reject(result.exceptionOrNull()); return@runOnUiThread }
                 invalidateOptionsMenu()
+                showActions()
                 result.fold({ d ->
                     if (d != null) show(d) else findViewById<TextView>(R.id.info).text =
                         "Bu formatın önizlemesi yok, ama creative expression 750 dosyayı açabilir."
@@ -84,7 +88,7 @@ class DetailActivity : Activity() {
     }
 
     private fun reject(error: Throwable?) {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setMessage(if (error != null) "Dosya açılamadı. Gönderen uygulamadan yeniden açmayı deneyin."
                 else "\"$name\" bir nakış deseni değil ya da formatı tanınmıyor.")
             .setPositiveButton("Tamam", null).setOnDismissListener { finish() }.show()
@@ -101,23 +105,24 @@ class DetailActivity : Activity() {
         }
 
         // Kasnak seçimi: varsayılan, sığdığı en küçük kasnak
-        val spinner = findViewById<Spinner>(R.id.hoop)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("Kasnak gösterme") + Hoop.entries.map { h ->
-                h.label + (if (h.optional) " (isteğe bağlı)" else "") + when (h.fit(d.widthMm, d.heightMm)) {
-                    Hoop.Fit.YES -> "  ✓ sığar"
-                    Hoop.Fit.ROTATED -> "  ↻ 90° çevrilirse sığar"
-                    Hoop.Fit.NO -> "  ✗ sığmaz"
-                }
-            })
-        spinner.setSelection(1 + (Hoop.smallestFor(d.widthMm, d.heightMm) ?: Hoop.H360).ordinal)
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                view.hoop = Hoop.entries.getOrNull(pos - 1)
+        val hoops = listOf("Kasnak gösterme") + Hoop.entries.map { h ->
+            h.label + (if (h.optional) " (isteğe bağlı)" else "") + when (h.fit(d.widthMm, d.heightMm)) {
+                Hoop.Fit.YES -> "  ✓ sığar"
+                Hoop.Fit.ROTATED -> "  ↻ 90° çevrilirse sığar"
+                Hoop.Fit.NO -> "  ✗ sığmaz"
             }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        findViewById<View>(R.id.hoop_row).visibility = View.VISIBLE
+        val chip = findViewById<Chip>(R.id.hoop)
+        fun choose(i: Int) {
+            view.hoop = Hoop.entries.getOrNull(i - 1)
+            chip.text = if (i == 0) "Kasnak gösterilmiyor ▾" else "Kasnak ${hoops[i]} ▾"
+        }
+        choose(1 + (Hoop.smallestFor(d.widthMm, d.heightMm) ?: Hoop.H360).ordinal)
+        chip.setOnClickListener {
+            MaterialAlertDialogBuilder(this).setTitle("Kasnak")
+                .setSingleChoiceItems(hoops.toTypedArray(), 1 + (view.hoop?.ordinal ?: -1)) { w, i -> choose(i); w.dismiss() }.show()
+        }
+        chip.visibility = View.VISIBLE
 
         val list = findViewById<LinearLayout>(R.id.colors)
         val density = resources.displayMetrics.density
@@ -139,13 +144,22 @@ class DetailActivity : Activity() {
         }
     }
 
+    private fun showActions() {
+        findViewById<View>(R.id.actions).visibility = View.VISIBLE
+        findViewById<Button>(R.id.share).setOnClickListener { ShareHelper(this).ask(listOf(uri to name)) }
+        // Dışarıdan gelen deseni kaybetmemek için önce kategoriye ekleme önerilir
+        findViewById<MaterialButton>(R.id.second).apply {
+            setText(if (incoming) R.string.add_to_category else R.string.copy_usb)
+            setIconResource(if (incoming) R.drawable.ic_add else R.drawable.ic_copy)
+            setOnClickListener { if (incoming) addToCategory() else copier.start(listOf(uri to name)) }
+        }
+    }
+
+    private fun addToCategory() = CategoryDialogs(this).choose(listOf(uri to name)) {}
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         if (Formats.isEmbroidery(name)) {
-            // Dışarıdan gelen deseni kaybetmemek için önce kategoriye ekleme önerilir
-            val first = if (incoming) MENU_ADD else MENU_COPY
-            for ((id, text) in listOf(MENU_COPY to R.string.copy_usb, MENU_ADD to R.string.add_to_category))
-                menu.add(0, id, 0, text).setShowAsAction(
-                    if (id == first) MenuItem.SHOW_AS_ACTION_IF_ROOM else MenuItem.SHOW_AS_ACTION_NEVER)
+            if (incoming) menu.add(0, MENU_COPY, 0, R.string.copy_usb) else menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         }
         val sub = menu.addSubMenu("Kumaş rengi")
         for (f in Fabric.entries) sub.add(1, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == view.fabric
@@ -156,13 +170,14 @@ class DetailActivity : Activity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             android.R.id.home -> finish()
-            MENU_ADD -> CategoryDialogs(this).choose(listOf(uri to name)) {}
+            MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
                 val f = Fabric.entries[item.itemId - MENU_FABRIC]
                 item.isChecked = true
                 view.fabric = f
                 Prefs(this).fabric = f
+                Drive.schedule(this)
             }
             else -> return super.onOptionsItemSelected(item)
         }
@@ -176,6 +191,7 @@ class DetailActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
         copier.onResult(requestCode, resultCode, data)
     }
 }

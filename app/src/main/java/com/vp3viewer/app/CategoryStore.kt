@@ -43,21 +43,26 @@ class CategoryStore(private val root: File) {
     }
 
     /** Aynı içerik zaten varsa eklemez; ad doluysa "ad (2).vp3" gibi yeni ad verir. */
-    fun add(category: String, name: String, bytes: ByteArray): Added {
+    fun add(category: String, name: String, bytes: ByteArray) =
+        if (addFile(category, name, bytes) == null) Added.ALREADY_THERE else Added.NEW
+
+    /** @return kaydedilen dosya; aynı içerik zaten varsa null */
+    fun addFile(category: String, name: String, bytes: ByteArray): File? {
         val target = dir(category)
         if (!target.isDirectory) throw IOException("Kategori bulunamadı")
         val existing = designs(category)
-        if (existing.any { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }) return Added.ALREADY_THERE
+        if (existing.any { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }) return null
         val safe = name.replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1f]"), "_").trimStart('.').ifEmpty { "desen" }
         val free = freeName(safe, existing.mapTo(HashSet()) { it.name.lowercase() })
+        val file = File(target, free)
         val tmp = File(target, ".tmp-${System.nanoTime()}")
         try {
             tmp.writeBytes(bytes)
-            if (!tmp.renameTo(File(target, free))) throw IOException("Kaydedilemedi")
+            if (!tmp.renameTo(file)) throw IOException("Kaydedilemedi")
         } finally {
             tmp.delete()
         }
-        return Added.NEW
+        return file
     }
 
     fun remove(category: String, name: String) = file(category, name).delete()

@@ -3,7 +3,6 @@ package com.vp3viewer.app
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -14,12 +13,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -63,11 +64,14 @@ object Drive {
 
     fun disconnect(c: Context) {
         c.getSystemService(JobScheduler::class.java).cancel(JOB)
-        Prefs(c).apply { driveAccount = null; driveError = null }
+        Prefs(c).apply { driveAccount = null; driveError = null; restorePending = false }
         changed()
     }
 
     fun pending(c: Context) = store(c).let { s -> s.list().sumOf { state(c).pending(s, it).size } }
+
+    /** Yükleme ile geri yükleme aynı anda çalışmasın */
+    val lock = Any()
 
     /** @return iş yeniden denenmeli mi */
     fun sync(c: Context, stopped: () -> Boolean): Boolean {
@@ -78,8 +82,11 @@ object Drive {
             val r = Tasks.await(Identity.getAuthorizationClient(c).authorize(request(account)), 60, TimeUnit.SECONDS)
             token = r.accessToken
             if (r.hasResolution() || token == null)
-                throw DriveException("Google izni gerekiyor. Menüden Google Drive'ı açıp yeniden bağlanın.", 0, false)
-            DriveSync(store(c), state(c), DriveApi(token)).run({ stopped() || prefs.driveAccount != account }, ::changed)
+                throw DriveException("Google izni gerekiyor. Yedek sekmesinde \"Şimdi yedekle\" düğmesine dokunun.", 0, false)
+            synchronized(lock) {
+                val settings = if (prefs.restorePending) null else prefs.settings()
+                DriveSync(store(c), state(c), DriveApi(token), settings).run({ stopped() || prefs.driveAccount != account }, ::changed)
+            }
             prefs.driveError = null
             return false
         } catch (e: Exception) {
@@ -122,53 +129,46 @@ class DriveJob : JobService() {
     override fun onStopJob(p: JobParameters): Boolean { running = null; return true }
 }
 
-/** Google hesabı seçme, izin isteme ve Drive durum penceresi. */
-class DriveConnect(private val activity: Activity) {
+/** Google hesabı seçme, izin isteme ve yedekten geri yükleme. [restored] geri yükleme bitince çağrılır. */
+class DriveConnect(private val activity: Activity, private val restored: () -> Unit) {
     private companion object { const val REQ_ACCOUNT = 80; const val REQ_CONSENT = 81 }
+    private enum class Goal { CONNECT, UPLOAD, RESTORE, RESUME }
     private var account: String? = null
+    private var goal = Goal.CONNECT
+    private val prefs get() = Prefs(activity)
 
-    fun save(out: Bundle) = out.putString("driveAccount", account)
-    fun restore(state: Bundle?) { account = state?.getString("driveAccount") }
-
-    fun showDialog() {
-        val prefs = Prefs(activity)
-        val current = prefs.driveAccount
-        val b = AlertDialog.Builder(activity).setTitle("Google Drive")
-        if (current == null) {
-            b.setMessage("Bağlandığınızda kategorilerinizdeki desenler Drive'da \"${DriveSync.ROOT}\" klasörüne, her kategori kendi " +
-                "klasörüne gelecek şekilde otomatik yüklenir.\n\nUygulama yalnızca kendi yüklediği dosyaları görebilir; " +
-                "Drive'ınızdaki diğer dosyalara erişemez.")
-                .setPositiveButton("Bağlan") { _, _ -> chooseAccount() }.setNegativeButton("Vazgeç", null).show()
-            return
-        }
-        val left = Drive.pending(activity)
-        b.setMessage(buildString {
-            append("Bağlı hesap: $current\n\n")
-            append(if (left == 0) "Bütün desenler yüklendi." else "Yüklenmeyi bekleyen: $left desen")
-            prefs.driveError?.let { append("\n\nSon sorun: $it") }
-            append("\n\nKategoriden çıkardığınız desenler Drive'dan silinmez.")
-        })
-        b.setPositiveButton("Şimdi yükle") { _, _ -> authorize(current) }
-        b.setNegativeButton("Kapat", null)
-        b.setNeutralButton("Bağlantıyı kes") { _, _ -> Drive.disconnect(activity) }
-        b.show()
+    fun save(out: Bundle) { out.putString("driveAccount", account); out.putString("driveGoal", goal.name) }
+    fun restore(state: Bundle?) {
+        account = state?.getString("driveAccount")
+        state?.getString("driveGoal")?.let { goal = Goal.valueOf(it) }
     }
 
-    @Suppress("DEPRECATION")
-    private fun chooseAccount() = try {
-        activity.startActivityForResult(
-            AccountManager.newChooseAccountIntent(null, null, arrayOf(Drive.ACCOUNT_TYPE), null, null, null, null), REQ_ACCOUNT)
-    } catch (e: Exception) { fail(e) }
+    fun connect() {
+        goal = Goal.CONNECT
+        try {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(
+                AccountManager.newChooseAccountIntent(null, null, arrayOf(Drive.ACCOUNT_TYPE), null, null, null, null), REQ_ACCOUNT)
+        } catch (e: Exception) { fail(e) }
+    }
+    fun uploadNow() = start(Goal.UPLOAD)
+    fun restoreBackup() = start(Goal.RESTORE)
+    /** Geri yükleme sorusu yanıtlanmadan uygulama kapandıysa yeniden sorar. */
+    fun resume() { if (prefs.restorePending) start(Goal.RESUME) }
+
+    private fun start(g: Goal) { goal = g; prefs.driveAccount?.let(::authorize) }
 
     private fun authorize(name: String) {
         account = name
         Identity.getAuthorizationClient(activity).authorize(Drive.request(name))
             .addOnSuccessListener { r ->
                 val consent = r.pendingIntent
-                if (r.hasResolution() && consent != null) try {
-                    @Suppress("DEPRECATION")
-                    activity.startIntentSenderForResult(consent.intentSender, REQ_CONSENT, null, 0, 0, 0)
-                } catch (e: Exception) { fail(e) } else connected(r)
+                if (r.hasResolution() && consent != null) {
+                    if (goal != Goal.RESUME) try {
+                        @Suppress("DEPRECATION")
+                        activity.startIntentSenderForResult(consent.intentSender, REQ_CONSENT, null, 0, 0, 0)
+                    } catch (e: Exception) { fail(e) }
+                } else connected(r)
             }
             .addOnFailureListener(::fail)
     }
@@ -176,25 +176,86 @@ class DriveConnect(private val activity: Activity) {
     private fun connected(r: AuthorizationResult) {
         val name = account ?: return
         val token = r.accessToken ?: return fail(DriveException("Google izin vermedi.", 0, false))
+        val wait = if (goal == Goal.RESUME) null else
+            MaterialAlertDialogBuilder(activity).setMessage("Google Drive denetleniyor…").setCancelable(false).show()
+        val api = DriveApi(token)
+        val connecting = goal == Goal.CONNECT
         thread {
-            val error = try { DriveApi(token).email(); null } catch (e: Exception) { e }
-            activity.runOnUiThread {
-                if (error != null) { fail(error); return@runOnUiThread }
-                val prefs = Prefs(activity)
-                // Başka hesaba geçildiyse önceki hesabın yükleme kaydı geçersizdir
-                if (prefs.driveLast != name) { Drive.state(activity).clear(); prefs.driveLast = name }
-                prefs.driveAccount = name
+            val result = try {
+                api.email()
+                val state = Drive.state(activity)
+                if (connecting) {
+                    // Başka hesaba geçildiyse önceki hesabın yükleme kaydı geçersizdir
+                    if (prefs.driveLast != name) { state.clear(); prefs.driveLast = name }
+                    prefs.restorePending = true
+                    prefs.driveAccount = name
+                }
                 prefs.driveError = null
-                Drive.schedule(activity)
+                Result.success(if (goal == Goal.UPLOAD) null else DriveRestore(Drive.store(activity), state, api).find())
+            } catch (e: Exception) { Result.failure(e) }
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                wait?.dismiss()
                 Drive.changed()
+                result.fold({ found ->
+                    when {
+                        found == null -> Drive.schedule(activity)
+                        !found.isEmpty -> offer(api, found)
+                        else -> {
+                            prefs.restorePending = false
+                            Drive.schedule(activity)
+                            if (goal == Goal.RESTORE) message("Geri yüklenecek bir şey yok", "Yedekteki bütün desenler zaten bu telefonda.")
+                        }
+                    }
+                }, ::fail)
             }
         }
     }
 
-    private fun fail(e: Exception) {
-        if (activity.isDestroyed) return
-        AlertDialog.Builder(activity).setTitle("Google Drive'a bağlanılamadı").setMessage(Drive.explain(e))
-            .setPositiveButton("Tamam", null).show()
+    private fun offer(api: DriveApi, found: DriveRestore.Found) {
+        MaterialAlertDialogBuilder(activity).setTitle("Yedeğiniz bulundu")
+            .setMessage("Bu telefonda olmayan ${found.designs} desen var (${found.categories} kategoride). Geri yüklensin mi?\n\n" +
+                "Kumaş rengi, sıralama ve kasnak ayarlarınız da yedekteki gibi olur. Telefondaki desenler silinmez.")
+            .setPositiveButton("Geri yükle") { _, _ -> run(api, found) }
+            .setNegativeButton("Şimdi değil") { _, _ -> prefs.restorePending = false; Drive.schedule(activity) }
+            .setCancelable(false).show()
+    }
+
+    private fun run(api: DriveApi, found: DriveRestore.Found) {
+        val dialog = MaterialAlertDialogBuilder(activity).setTitle("Geri yükleniyor").setMessage("0 / ${found.designs} desen")
+            .setCancelable(false).show()
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        thread {
+            val error = try {
+                synchronized(Drive.lock) {
+                    DriveRestore(Drive.store(activity), Drive.state(activity), api).run(found) { n ->
+                        activity.runOnUiThread { dialog.setMessage("$n / ${found.designs} desen") }
+                    }
+                }
+                found.settings?.let(prefs::apply)
+                prefs.restorePending = false
+                null
+            } catch (e: Exception) { e }
+            Drive.schedule(activity.applicationContext)
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                dialog.dismiss()
+                restored()
+                if (error == null) message("Geri yüklendi", "${found.designs} desen, ${found.categories} kategoriyle birlikte geri geldi.")
+                else message("Geri yükleme yarıda kaldı", Drive.explain(error) +
+                    "\n\nİnen desenler duruyor. \"Yedekten geri yükle\" dediğinizde kaldığı yerden sürer.")
+            }
+        }
+    }
+
+    private fun message(title: String, text: String) {
+        MaterialAlertDialogBuilder(activity).setTitle(title).setMessage(text).setPositiveButton("Tamam", null).show()
+    }
+
+    private fun fail(e: Throwable) {
+        if (activity.isDestroyed || goal == Goal.RESUME) return
+        message("Google Drive'a bağlanılamadı", Drive.explain(e))
     }
 
     fun onResult(request: Int, result: Int, data: Intent?): Boolean {

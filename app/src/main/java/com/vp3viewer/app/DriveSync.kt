@@ -47,10 +47,36 @@ class DriveState(private val file: File) {
         for (k in listOf("folders", "files")) obj(k).let { o -> o.remove(from)?.let { o.put(to, it) } }
         save()
     }
-    /** Kategori silindi: Drive'daki klasör durur, yalnızca kayıt unutulur. */
-    fun forgetCategory(category: String) = synchronized(lock) {
+
+    // Silinenler Drive'da durur; geri yüklemede atlanmaları için yedek.json'a işlenir.
+    // Anahtar: "<klasör id>" ya da "<klasör id>/<md5>"; değer: silindi mi
+
+    /** Desen kategoriden çıkarılmadan önce çağrılır. */
+    fun removed(store: CategoryStore, category: String, name: String) = synchronized(lock) {
+        val f = store.file(category, name)
+        folder(category)?.let { (id, _) -> if (f.exists()) obj("changes").put("$id/${md5(f.readBytes())}", true) }
+        obj("files").optJSONObject(category)?.remove(name)
+        save()
+    }
+    /** Kategori silinmeden önce çağrılır. */
+    fun removedCategory(store: CategoryStore, category: String) = synchronized(lock) {
+        for (f in store.designs(category)) removed(store, category, f.name)
+        folder(category)?.let { (id, _) -> obj("changes").put(id, true) }
         obj("folders").remove(category); obj("files").remove(category); save()
     }
+    fun mark(key: String, deleted: Boolean) = synchronized(lock) { obj("changes").put(key, deleted); save() }
+    fun changes(): Map<String, Boolean> = synchronized(lock) {
+        obj("changes").let { o -> o.keys().asSequence().associateWith { o.getBoolean(it) } }
+    }
+    fun changesSaved(done: Map<String, Boolean>) = synchronized(lock) {
+        val o = obj("changes")
+        for ((k, v) in done) if (o.has(k) && o.getBoolean(k) == v) o.remove(k)
+        save()
+    }
+    /** Yedeğe son yazılan ayarlar */
+    var settings: String?
+        get() = synchronized(lock) { json.optString("settings").ifEmpty { null } }
+        set(v) = synchronized(lock) { json.put("settings", v); save() }
     fun clear() = synchronized(lock) { json = JSONObject(); save() }
 
     fun pending(store: CategoryStore, category: String) = store.designs(category).filter { !isUploaded(category, it) }
@@ -86,6 +112,15 @@ class DriveApi(private val token: String, private val base: String = "https://ww
 
     fun children(folder: String) = list("'$folder' in parents and trashed = false")
 
+    fun download(id: String): ByteArray = callBytes("GET", "/drive/v3/files/$id?alt=media", null, null)
+
+    /** Dosyanın içeriğini değiştirir; yalnızca yedek kaydı için kullanılır. */
+    fun update(id: String, bytes: ByteArray) {
+        call("PATCH", "/upload/drive/v3/files/$id?uploadType=media&fields=id", bytes, "application/octet-stream")
+    }
+
+    fun findRoot(): String? = list("mimeType = '$FOLDER' and name = '${DriveSync.ROOT}' and trashed = false").firstOrNull()?.id
+
     /** Klasör yoksa ya da çöpteyse null; varsa adı. */
     fun folderName(id: String): String? = try {
         val r = JSONObject(call("GET", "/drive/v3/files/$id?fields=name,trashed"))
@@ -118,7 +153,10 @@ class DriveApi(private val token: String, private val base: String = "https://ww
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun call(method: String, path: String, body: ByteArray? = null, type: String? = null): String {
+    private fun call(method: String, path: String, body: ByteArray? = null, type: String? = null) =
+        callBytes(method, path, body, type).toString(Charsets.UTF_8)
+
+    private fun callBytes(method: String, path: String, body: ByteArray?, type: String?): ByteArray {
         val c = URL(base + path).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 20_000
@@ -134,7 +172,7 @@ class DriveApi(private val token: String, private val base: String = "https://ww
                 c.outputStream.use { it.write(body) }
             }
             val code = c.responseCode
-            if (code in 200..299) return c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
+            if (code in 200..299) return c.inputStream.use { it.readBytes() }
             val text = c.errorStream?.use { it.readBytes() }?.toString(Charsets.UTF_8).orEmpty()
             throw error(code, text)
         } catch (e: DriveException) {
@@ -164,17 +202,24 @@ fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString(
 
 /**
  * Yüklenmemiş desenleri "VP3 Görüntüleyici / kategori" klasörlerine yükler.
- * Drive'daki hiçbir dosyayı silmez ya da üzerine yazmaz.
+ * Drive'daki hiçbir deseni silmez ya da üzerine yazmaz; silinenleri ve ayarları [BACKUP] dosyasına işler.
+ * @param settings yedeklenecek ayarlar; geri yükleme kararı verilmediyse null (eski yedeğin üzerine yazılmasın)
  */
-class DriveSync(private val store: CategoryStore, private val state: DriveState, private val api: DriveApi) {
-    companion object { const val ROOT = "VP3 Görüntüleyici" }
+class DriveSync(
+    private val store: CategoryStore, private val state: DriveState, private val api: DriveApi,
+    private val settings: JSONObject? = null
+) {
+    companion object {
+        const val ROOT = "VP3 Görüntüleyici"
+        const val BACKUP = "yedek.json"
+    }
 
     /** @return yüklenen dosya sayısı */
     fun run(stopped: () -> Boolean = { false }, progress: () -> Unit = {}): Int {
         val work = store.list().filter { c ->
-            state.pending(store, c).isNotEmpty() || state.folder(c).let { it != null && it.second != c }
+            state.pending(store, c).isNotEmpty() || state.folder(c).let { it == null || it.second != c }
         }
-        if (work.isEmpty()) return 0
+        if (work.isEmpty() && !backupNeeded()) return 0
         val root = rootFolder()
         var uploaded = 0
         for (category in work) {
@@ -196,18 +241,36 @@ class DriveSync(private val store: CategoryStore, private val state: DriveState,
                     names.add(name.lowercase())
                     sums.add(sum)
                     uploaded++
-                }
+                } else state.mark("$folder/$sum", false) // daha önce silinip yeniden eklenmiş olabilir
                 state.markUploaded(category, f)
                 progress()
             }
         }
+        if (backupNeeded()) saveBackup(root)
         return uploaded
+    }
+
+    private fun backupNeeded() = state.changes().isNotEmpty() || settings != null && settings.toString() != state.settings
+
+    private fun saveBackup(root: String) {
+        val file = api.children(root).firstOrNull { it.name == BACKUP && !it.isFolder }
+        val old = file?.let { api.download(it.id).toString(Charsets.UTF_8) }
+        val json = try { JSONObject(old ?: "{}") } catch (_: org.json.JSONException) { JSONObject() }
+        val deleted = json.optJSONObject("silinen") ?: JSONObject().also { json.put("silinen", it) }
+        val changes = state.changes()
+        for ((k, v) in changes) if (v) deleted.put(k, true) else deleted.remove(k)
+        if (settings != null) json.put("ayarlar", settings)
+        val text = json.toString()
+        if (file == null && deleted.length() == 0 && settings == null) Unit // yazılacak bir şey yok
+        else if (file == null) api.upload(BACKUP, root, text.toByteArray())
+        else if (text != old) api.update(file.id, text.toByteArray())
+        state.changesSaved(changes)
+        if (settings != null) state.settings = settings.toString()
     }
 
     private fun rootFolder(): String {
         state.rootId?.let { if (api.folderName(it) != null) return it }
-        val q = "mimeType = '${DriveApi.FOLDER}' and name = '$ROOT' and trashed = false"
-        return (api.list(q).firstOrNull()?.id ?: api.createFolder(ROOT, null)).also { state.rootId = it }
+        return (api.findRoot() ?: api.createFolder(ROOT, null)).also { state.rootId = it }
     }
 
     private fun categoryFolder(category: String, root: String): String {
@@ -221,8 +284,56 @@ class DriveSync(private val store: CategoryStore, private val state: DriveState,
             }
             state.forgetFiles(category) // klasör Drive'dan silinmiş: baştan yükle
         }
-        val id = api.children(root).firstOrNull { it.isFolder && it.name == category }?.id ?: api.createFolder(category, root)
-        state.setFolder(category, id)
-        return id
+        val id = api.children(root).firstOrNull { it.isFolder && it.name == category }?.id
+        if (id != null) state.mark(id, false) // aynı adlı kategori daha önce silinmiş olabilir
+        return (id ?: api.createFolder(category, root)).also { state.setFolder(category, it) }
     }
+}
+
+/** Drive'daki yedekten telefonda eksik olanları indirir. Telefondaki hiçbir şeyi silmez. */
+class DriveRestore(private val store: CategoryStore, private val state: DriveState, private val api: DriveApi) {
+
+    class Folder(val id: String, val name: String, val isNew: Boolean, val missing: List<DriveApi.Item>)
+    class Found(val folders: List<Folder>, val settings: JSONObject?) {
+        val categories get() = folders.count { it.isNew || it.missing.isNotEmpty() }
+        val designs get() = folders.sumOf { it.missing.size }
+        val isEmpty get() = categories == 0
+    }
+
+    fun find(): Found {
+        val root = api.findRoot() ?: return Found(emptyList(), null)
+        val items = api.children(root)
+        val backup = items.firstOrNull { it.name == DriveSync.BACKUP && !it.isFolder }?.let {
+            try { JSONObject(api.download(it.id).toString(Charsets.UTF_8)) } catch (_: org.json.JSONException) { null }
+        }
+        val deleted = (backup?.optJSONObject("silinen")?.keys()?.asSequence()?.toHashSet() ?: HashSet())
+        for ((k, v) in state.changes()) if (v) deleted.add(k) else deleted.remove(k)
+        val local = store.list()
+        val folders = items.filter { it.isFolder && it.id !in deleted }.map { f ->
+            val here = local.firstOrNull { state.folder(it)?.first == f.id } ?: local.firstOrNull { it.equals(clean(f.name), true) }
+            val have = here?.let { c -> store.designs(c).mapTo(HashSet()) { md5(it.readBytes()) } } ?: HashSet()
+            Folder(f.id, here ?: clean(f.name), here == null, api.children(f.id)
+                .filter { !it.isFolder && Formats.isEmbroidery(it.name) && "${f.id}/${it.md5}" !in deleted && have.add(it.md5) })
+        }
+        return Found(folders, backup?.optJSONObject("ayarlar"))
+    }
+
+    fun run(found: Found, progress: (done: Int) -> Unit = {}) {
+        var done = 0
+        for (f in found.folders) {
+            // Drive'da yalnızca büyük/küçük harfi farklı iki klasör olabilir
+            val category = store.list().firstOrNull { it.equals(f.name, true) } ?: f.name.also { store.create(it) }
+            if (state.folder(category) == null) state.setFolder(category, f.id)
+            for (item in f.missing) {
+                val bytes = api.download(item.id)
+                if (md5(bytes) != item.md5) throw DriveException("\"${item.name}\" eksik indi.", 0, true)
+                store.addFile(category, item.name, bytes)?.let { state.markUploaded(category, it) }
+                progress(++done)
+            }
+        }
+    }
+
+    /** Drive'da elle verilmiş ad telefonda klasör adı olamayabilir. */
+    private fun clean(name: String) =
+        name.replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1f]"), "_").trim { it == ' ' || it == '.' }.take(60).ifBlank { "Kategori" }
 }
