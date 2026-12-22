@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VP3 Görüntüleyici</string>
+    <string name="pick_folder">Klasör seç</string>
+    <string name="copy_usb">USB\'ye kopyala</string>
+    <string name="empty_hint">Nakış desenlerinizin bulunduğu klasörü seçin.\n\nVP3, PES, DST, JEF, HUS, EXP ve Pfaff creative expression 750\'nin açtığı diğer dosyalar gösterilir.</string>
+    <string name="no_files">Bu klasörde nakış dosyası bulunamadı.</string>
+    <string name="load_error">Dosya okunamadı</string>
+</resources>

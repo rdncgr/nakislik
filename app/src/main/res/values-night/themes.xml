@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#283066</color>
+    <color name="primary_dark">#1B2148</color>
+    <color name="accent">#F48FB1</color>
+    <color name="page">#121318</color>
+    <color name="card">#1F2128</color>
+    <color name="card_selected">#3A4278</color>
+
+    <style name="AppTheme" parent="android:Theme.Material">
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:colorPrimaryDark">@color/primary_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:actionModeBackground">@color/primary_dark</item>
+    </style>
+</resources>
