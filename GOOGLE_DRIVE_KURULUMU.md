@@ -21,7 +21,7 @@ Google ekranların yerini zaman zaman değiştirir; bir menüyü bulamazsanız �
    - SHA-1: `CC:57:24:CE:4A:67:D6:B8:9B:DB:06:D2:64:30:D6:F6:45:7F:16:6F`
 
 Uygulamaya hiçbir şifre ya da anahtar girilmez; Google uygulamayı paket adı ve SHA-1 ile tanır.
-Ayarların etkinleşmesi birkaç dakika sürebilir. Sonra uygulamada **⋮ → Google Drive → Bağlan** deyin.
+Ayarların etkinleşmesi birkaç dakika sürebilir. Sonra uygulamada **Yedek → Google Drive'a bağlan** deyin.
 
 ## Hata mesajları
 - **"Google Cloud kurulumu eksik ya da hatalı"**: 6. adımdaki paket adını ve SHA-1'i denetleyin.
