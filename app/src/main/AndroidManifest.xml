@@ -23,8 +23,34 @@
         <activity
             android:name=".DetailActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
+            android:exported="true"
+            android:parentActivityName=".MainActivity">
+            <!-- WhatsApp, e-posta, dosya yöneticisi: "Birlikte aç". Bu uygulamalar dosya adını adreste vermediği için
+                 uzantıya göre süzülemez; Android nakış uzantılarına octet-stream (exp: express) türünü verir. -->
+            <intent-filter android:label="@string/open_design">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="binary/octet-stream" />
+                <data android:mimeType="application/express" />
+                <data android:mimeType="application/x-vp3" />
+                <data android:mimeType="application/x-vp4" />
+                <data android:mimeType="application/x-vip" />
+                <data android:mimeType="application/x-shv" />
+                <data android:mimeType="application/x-dhv" />
+                <data android:mimeType="application/x-hus" />
+                <data android:mimeType="application/x-pes" />
+                <data android:mimeType="application/x-pec" />
+                <data android:mimeType="application/x-pcs" />
+                <data android:mimeType="application/x-xxx" />
+                <data android:mimeType="application/x-sew" />
+                <data android:mimeType="application/x-jef" />
+                <data android:mimeType="application/x-exp" />
+                <data android:mimeType="application/x-10o" />
+                <data android:mimeType="application/x-dst" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".DriveJob"

@@ -19,6 +19,18 @@ object Formats {
     fun isEmbroidery(name: String) = extension(name).let { it in READABLE || it in LISTED_ONLY }
     fun isReadable(name: String) = extension(name) in READABLE
 
+    /** Uzantısı olmayan ya da değişmiş dosyayı, başındaki imzadan tanır; tanınmazsa null. */
+    fun detect(data: ByteArray): String? {
+        val head = String(data, 0, minOf(16, data.size), Charsets.ISO_8859_1)
+        return when {
+            head.startsWith("%vsm%") -> "vp3"
+            head.startsWith("#PES") -> "pes"
+            head.startsWith("#PEC") -> "pec"
+            head.startsWith("LA:") -> "dst"
+            else -> null
+        }
+    }
+
     fun read(name: String, data: ByteArray): Design {
         val r = Bytes(data)
         val b = DesignBuilder()

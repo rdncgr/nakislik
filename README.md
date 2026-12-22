@@ -11,6 +11,7 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Arama, sıralama, kasnağa göre filtre; kalıcı küçük resim önbelleği
 - Çoklu seçim ve USB belleğe doğrulamalı kopyalama (var olan dosyanın üzerine yazmaz)
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
+- WhatsApp, e-posta ya da dosya yöneticisinde bir desene dokununca "Birlikte aç" listesinde çıkar
 - Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir
   (tek yönlü; Drive'dan silmez, üzerine yazmaz). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
 

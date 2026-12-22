@@ -1,10 +1,12 @@
 package com.vp3viewer.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuItem
@@ -31,13 +33,17 @@ class DetailActivity : Activity() {
     private lateinit var name: String
     private lateinit var view: DesignView
     private val copier = CopyHelper(this)
+    /** WhatsApp gibi başka bir uygulamadan mı açıldı */
+    private val incoming get() = intent.action == Intent.ACTION_VIEW
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
         actionBar?.setDisplayHomeAsUpEnabled(true)
         copier.restore(savedInstanceState)
-        uri = Uri.parse(intent.getStringExtra(EXTRA_URI))
+        val source = if (incoming) intent.data else intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
+        if (source == null) { finish(); return }
+        uri = source
         name = intent.getStringExtra(EXTRA_NAME) ?: ""
         title = name
         view = findViewById(R.id.design)
@@ -45,7 +51,8 @@ class DetailActivity : Activity() {
 
         thread {
             val result = try {
-                Result.success(Library.readDesign(this, name, uri))
+                if (incoming) identify()
+                Result.success(if (Formats.isReadable(name)) Library.readDesign(this, name, uri) else null)
             } catch (e: Exception) {
                 Result.failure(e)
             } catch (e: OutOfMemoryError) {
@@ -54,11 +61,33 @@ class DetailActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 findViewById<View>(R.id.progress).visibility = View.GONE
-                result.fold(::show) {
+                title = name
+                if (incoming && !Formats.isEmbroidery(name)) { reject(result.exceptionOrNull()); return@runOnUiThread }
+                invalidateOptionsMenu()
+                result.fold({ d ->
+                    if (d != null) show(d) else findViewById<TextView>(R.id.info).text =
+                        "Bu formatın önizlemesi yok, ama creative expression 750 dosyayı açabilir."
+                }) {
                     findViewById<TextView>(R.id.info).text = getString(R.string.load_error) + ": " + (it.message ?: "")
                 }
             }
         }
+    }
+
+    /** Gelen dosyanın adını öğrenir; uzantı tanınmıyorsa içeriğine bakar. */
+    private fun identify() {
+        name = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        } catch (_: Exception) { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "desen"
+        if (!Formats.isEmbroidery(name)) Formats.detect(Library.readBytes(this, uri))?.let { name += ".$it" }
+    }
+
+    private fun reject(error: Throwable?) {
+        AlertDialog.Builder(this)
+            .setMessage(if (error != null) "Dosya açılamadı. Gönderen uygulamadan yeniden açmayı deneyin."
+                else "\"$name\" bir nakış deseni değil ya da formatı tanınmıyor.")
+            .setPositiveButton("Tamam", null).setOnDismissListener { finish() }.show()
     }
 
     private fun show(d: Design) {
@@ -111,8 +140,13 @@ class DetailActivity : Activity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, MENU_COPY, 0, R.string.copy_usb).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, MENU_ADD, 0, R.string.add_to_category)
+        if (Formats.isEmbroidery(name)) {
+            // Dışarıdan gelen deseni kaybetmemek için önce kategoriye ekleme önerilir
+            val first = if (incoming) MENU_ADD else MENU_COPY
+            for ((id, text) in listOf(MENU_COPY to R.string.copy_usb, MENU_ADD to R.string.add_to_category))
+                menu.add(0, id, 0, text).setShowAsAction(
+                    if (id == first) MenuItem.SHOW_AS_ACTION_IF_ROOM else MenuItem.SHOW_AS_ACTION_NEVER)
+        }
         val sub = menu.addSubMenu("Kumaş rengi")
         for (f in Fabric.entries) sub.add(1, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == view.fabric
         sub.setGroupCheckable(1, true, true)

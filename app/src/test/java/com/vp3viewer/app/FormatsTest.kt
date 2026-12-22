@@ -89,4 +89,13 @@ class FormatsTest {
         assertEquals(Hoop.DREAM, Hoop.smallestFor(210f, 210f))
         assertNull(Hoop.smallestFor(361f, 10f))
     }
+
+    @Test fun formatsAreDetectedWithoutExtension() {
+        fun d(f: String) = Formats.detect(javaClass.getResourceAsStream("/$f")!!.readBytes())
+        for (f in listOf("sample.vp3", "v1.pes", "v6.pes", "sample.pec", "sample.dst"))
+            org.junit.Assert.assertEquals(f, f.substringAfter('.'), d(f))
+        org.junit.Assert.assertNull(d("sample.jef"))
+        org.junit.Assert.assertNull(Formats.detect("%PDF-1.7".toByteArray()))
+        org.junit.Assert.assertNull(Formats.detect(ByteArray(0)))
+    }
 }
