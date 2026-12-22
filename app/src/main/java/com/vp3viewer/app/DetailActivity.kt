@@ -23,6 +23,7 @@ class DetailActivity : Activity() {
         const val EXTRA_URI = "uri"
         const val EXTRA_NAME = "name"
         private const val MENU_COPY = 1
+        private const val MENU_ADD = 2
         private const val MENU_FABRIC = 100
     }
 
@@ -111,6 +112,7 @@ class DetailActivity : Activity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, MENU_COPY, 0, R.string.copy_usb).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         val sub = menu.addSubMenu("Kumaş rengi")
         for (f in Fabric.entries) sub.add(1, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == view.fabric
         sub.setGroupCheckable(1, true, true)
@@ -120,6 +122,7 @@ class DetailActivity : Activity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             android.R.id.home -> finish()
+            MENU_ADD -> CategoryDialogs(this).choose(listOf(uri to name)) {}
             MENU_COPY -> copier.start(listOf(uri to name))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
                 val f = Fabric.entries[item.itemId - MENU_FABRIC]

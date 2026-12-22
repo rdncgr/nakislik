@@ -11,8 +11,16 @@ android {
         applicationId = "com.vp3viewer.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            // Google Drive girişi bu anahtarın SHA-1'ine bağlıdır (bkz. README)
+            val own = file("imza.keystore")
+            if (own.exists()) storeFile = own
+        }
     }
 
     buildTypes {
@@ -31,5 +39,8 @@ android {
 }
 
 dependencies {
+    // Google Drive izni (OAuth) için; yükleme Drive REST ile yapılır
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

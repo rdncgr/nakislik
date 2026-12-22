@@ -89,15 +89,6 @@ class CopyHelper(private val activity: Activity) {
         return names
     }
 
-    private fun freeName(name: String, taken: Set<String>): String {
-        if (name.lowercase() !in taken) return name
-        val base = name.substringBeforeLast('.')
-        val ext = name.substringAfterLast('.')
-        var n = 2
-        while ("$base ($n).$ext".lowercase() in taken) n++
-        return "$base ($n).$ext"
-    }
-
     private fun copyOne(source: Uri, target: Uri, name: String) {
         val resolver = activity.contentResolver
         val bytes = Library.readBytes(activity, source)

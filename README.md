@@ -10,6 +10,9 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Renk sırası, iplik adı/kodu ve renk başına dikiş sayısı
 - Arama, sıralama, kasnağa göre filtre; kalıcı küçük resim önbelleği
 - Çoklu seçim ve USB belleğe doğrulamalı kopyalama (var olan dosyanın üzerine yazmaz)
+- Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
+- Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir
+  (tek yönlü; Drive'dan silmez, üzerine yazmaz). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
 
 DST, EXP ve 10o dosyalarında iplik rengi bulunmaz; bu dosyalarda temsilî renkler gösterilir.
 
@@ -32,6 +35,7 @@ Beklenen sonuçlar `py -X utf8 tools/make_fixtures.py` ile pyembroidery'den üre
 - `Formats.kt` — format okuyucuları; `Design.kt` — desen modeli ve kasnaklar; `Palettes.kt` — iplik paletleri
 - `Renderer.kt` — dikiş çizimi; `DesignView.kt` — yakınlaştırılabilir önizleme
 - `Library.kt` — okuma, önbellek, tercihler; `CopyHelper.kt` — USB'ye kopyalama
+- `CategoryStore.kt`, `CategoryDialogs.kt` — kategoriler; `DriveSync.kt` — Drive REST ve yükleme; `Drive.kt` — Google izni, arka plan işi
 - `MainActivity.kt` — galeri; `DetailActivity.kt` — büyük önizleme
 
 Format bilgisi ve paletler [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT) projesinden uyarlanmıştır.

@@ -20,6 +20,8 @@ class Entry(
 ) {
     /** null = henüz okunmadı */
     @Volatile var info: Info? = null
+    /** Klasör kartında ad altında görünen yazı */
+    @Volatile var note: String? = null
     val key: String by lazy {
         MessageDigest.getInstance("SHA-1").digest("$uri|$size|$modified".toByteArray())
             .joinToString("") { "%02x".format(it) }
@@ -165,6 +167,21 @@ class Prefs(context: Context) {
     var tree: String?
         get() = p.getString("tree", null)
         set(v) = p.edit().putString("tree", v).apply()
+    /** true: Kategoriler sekmesi açık */
+    var categories: Boolean
+        get() = p.getBoolean("categories", false)
+        set(v) = p.edit().putBoolean("categories", v).apply()
+    /** Bağlı Google hesabı; null ise Drive kapalı */
+    var driveAccount: String?
+        get() = p.getString("driveAccount", null)
+        set(v) = p.edit().putString("driveAccount", v).apply()
+    /** Yükleme kaydının ait olduğu hesap (bağlantı kesilse de durur) */
+    var driveLast: String?
+        get() = p.getString("driveLast", null)
+        set(v) = p.edit().putString("driveLast", v).apply()
+    var driveError: String?
+        get() = p.getString("driveError", null)
+        set(v) = p.edit().putString("driveError", v).apply()
     var usb: String?
         get() = p.getString("usb", null)
         set(v) = p.edit().putString("usb", v).apply()
