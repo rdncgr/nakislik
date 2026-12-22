@@ -8,12 +8,14 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Kasnak kontrolü: 120×120, 260×200, 360×200 ve isteğe bağlı 360×350 mm
 - İplik görünümlü çizim, kumaş rengi seçimi, net yakınlaştırma
 - Renk sırası, iplik adı/kodu ve renk başına dikiş sayısı
+- Telefon, SD kart ve erişilebilen USB bellekteki bütün desenleri kendisi bulur ("Tüm dosyalara erişim" izni)
+- Paylaşma: asıl desen dosyası ya da resim olarak
 - Arama, sıralama, kasnağa göre filtre; kalıcı küçük resim önbelleği
 - Çoklu seçim ve USB belleğe doğrulamalı kopyalama (var olan dosyanın üzerine yazmaz)
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
 - WhatsApp, e-posta ya da dosya yöneticisinde bir desene dokununca "Birlikte aç" listesinde çıkar
 - Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir
-  (tek yönlü; Drive'dan silmez, üzerine yazmaz). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
+  ve yeni telefonda geri yüklenir (Drive'daki desenleri silmez, üzerine yazmaz; silinenler ve ayarlar `yedek.json`'da). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
 
 DST, EXP ve 10o dosyalarında iplik rengi bulunmaz; bu dosyalarda temsilî renkler gösterilir.
 
@@ -37,6 +39,7 @@ Beklenen sonuçlar `py -X utf8 tools/make_fixtures.py` ile pyembroidery'den üre
 - `Renderer.kt` — dikiş çizimi; `DesignView.kt` — yakınlaştırılabilir önizleme
 - `Library.kt` — okuma, önbellek, tercihler; `CopyHelper.kt` — USB'ye kopyalama
 - `CategoryStore.kt`, `CategoryDialogs.kt` — kategoriler; `DriveSync.kt` — Drive REST ve yükleme; `Drive.kt` — Google izni, arka plan işi
-- `MainActivity.kt` — galeri; `DetailActivity.kt` — büyük önizleme
+- `Device.kt` — cihaz taraması ve depolama izni; `ShareHelper.kt` — paylaşma
+- `MainActivity.kt` — Telefon, Kategoriler ve Yedek sekmeleri; `DetailActivity.kt` — büyük önizleme
 
 Format bilgisi ve paletler [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT) projesinden uyarlanmıştır.

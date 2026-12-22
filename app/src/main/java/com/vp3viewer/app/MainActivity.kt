@@ -88,6 +88,8 @@ class MainActivity : AppCompatActivity() {
             val thumb = v.findViewById<ImageView>(R.id.thumb)
             val format = v.findViewById<TextView>(R.id.format)
             v.findViewById<TextView>(R.id.name).text = e.name
+            val pad = if (e.isDir) (36 * resources.displayMetrics.density).toInt() else 0
+            thumb.setPadding(pad, pad, pad, pad)
             thumb.setBackgroundColor(if (e.isDir) 0 else fabric.color)
             format.visibility = if (e.isDir) View.GONE else View.VISIBLE
             format.text = Formats.extension(e.name).uppercase(Locale.ROOT)
@@ -104,7 +106,8 @@ class MainActivity : AppCompatActivity() {
             val hoop = v.findViewById<TextView>(R.id.hoop)
             val place = v.findViewById<TextView>(R.id.place)
             place.text = e.place
-            place.visibility = if (e.place == null) View.GONE else View.VISIBLE
+            // Aynı satırdaki kartların boyu eşit kalsın
+            place.visibility = if (inCategories) View.GONE else View.VISIBLE
             val details = v.findViewById<TextView>(R.id.details)
             val i = e.info
             hoop.visibility = if (i?.ok == true) View.VISIBLE else View.GONE
@@ -115,7 +118,7 @@ class MainActivity : AppCompatActivity() {
                 !i.ok -> "Okunamadı"
                 else -> {
                     hoop.text = i.hoop?.label ?: "Sığmaz"
-                    String.format(TR, "%.0f × %.0f mm · %,d", i.w, i.h, i.stitches)
+                    String.format(TR, "%.0f × %.0f mm · %,d dikiş", i.w, i.h, i.stitches)
                 }
             }
         }
@@ -188,17 +191,21 @@ class MainActivity : AppCompatActivity() {
         updateDrive()
     }
 
-    private var stopped = false
+    private var left = false
     override fun onResume() {
         super.onResume()
         // İzin verilmiş ya da WhatsApp yeni bir dosya indirmiş olabilir
-        if (stopped && tab != Tab.BACKUP && selection == null) load()
-        stopped = false
+        if (left && tab != Tab.BACKUP && selection == null) load()
+        left = false
+    }
+
+    override fun onPause() {
+        super.onPause()
+        left = true // onStop hızlı geçişlerde geç gelebilir
     }
 
     override fun onStop() {
         super.onStop()
-        stopped = true
         Drive.listener = null
     }
 
@@ -237,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         fab.visibility = if (inCategories) View.VISIBLE else View.GONE
         fab.text = if (category == null) "Yeni kategori" else "Desen ekle"
         search.hint = if (inCategories && category == null) "Kategorilerde ara" else "Desenlerde ara"
-        title = category ?: folder?.let { File(it).name } ?: when (tab) {
+        title = category ?: folder?.let { if (it in Device.roots(this).keys.map(File::getPath)) "Ana klasör" else folderName(File(it)) } ?: when (tab) {
             Tab.PHONE -> getString(R.string.app_name)
             Tab.CATEGORIES -> "Kategoriler"
             Tab.BACKUP -> "Yedek"
@@ -306,20 +313,20 @@ class MainActivity : AppCompatActivity() {
             e.place = roots[dir] ?: when {
                 "/com.whatsapp.w4b/" in e.docId -> "WhatsApp Business"
                 "/com.whatsapp/" in e.docId || dir.name.startsWith("WhatsApp") -> "WhatsApp"
-                dir.name == "Download" -> "İndirilenler"
-                dir.name == "Documents" -> "Belgeler"
-                else -> dir.name
+                else -> folderName(dir)
             }
         }
     }
+
+    private fun folderName(dir: File) = when (dir.name) { "Download" -> "İndirilenler"; "Documents" -> "Belgeler"; else -> dir.name }
 
     private fun phoneView(roots: Map<File, String>): List<Entry> {
         folder?.let { f -> return device.filter { File(it.docId).parent == f } }
         if (!prefs.folders) return device
         return device.groupBy { File(it.docId).parentFile!! }.map { (dir, list) ->
-            Entry(roots[dir] ?: dir.name, dir.path, Uri.EMPTY, true, 0, list.maxOf { it.modified }).also { e ->
+            Entry(if (dir in roots) "Ana klasör" else folderName(dir), dir.path, Uri.EMPTY, true, 0, list.maxOf { it.modified }).also { e ->
                 e.note = "${list.size} desen"
-                e.place = roots.entries.firstOrNull { dir != it.key && dir.startsWith(it.key) }
+                e.place = roots[dir] ?: roots.entries.firstOrNull { dir.startsWith(it.key) }
                     ?.let { (root, label) -> listOf(label, dir.parentFile!!.relativeTo(root).path).filter { it.isNotEmpty() }.joinToString("/") }
             }
         }
@@ -620,7 +627,7 @@ class MainActivity : AppCompatActivity() {
         val scanning = progress.visibility == View.VISIBLE
         val denied = tab == Tab.PHONE && !Device.allowed(this)
         val inFolders = tab == Tab.PHONE && prefs.folders && folder == null
-        findViewById<View>(R.id.search_bar).visibility = if (denied) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.search_bar, R.id.chips)) findViewById<View>(id).visibility = if (denied) View.GONE else View.VISIBLE
         status.text = if (denied) "" else buildString {
             if (inCategories && category == null) append("${all.size} kategori")
             else if (inFolders) append("${all.size} klasör, ${device.size} desen")

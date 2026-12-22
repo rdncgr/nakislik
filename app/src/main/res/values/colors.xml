@@ -25,4 +25,5 @@
     <color name="surfaceContainerHighest">#E6E1EB</color>
     <color name="surfaceInverse">#313036</color>
     <color name="onSurfaceInverse">#F4EFF7</color>
+    <bool name="light">true</bool>
 </resources>
