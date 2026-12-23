@@ -185,6 +185,7 @@ class MainActivity : AppCompatActivity() {
         changePlace(false)
         if (prefs.driveAccount != null) {
             drive.resume()
+            Drive.scheduleDaily(this)
             thread { if (Drive.pending(this) > 0) Drive.schedule(applicationContext) }
         }
     }
@@ -394,7 +395,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { if (prefs.driveAccount == null) drive.connect() else drive.uploadNow() }
         }
         for (id in listOf(R.id.backup_restore, R.id.backup_disconnect)) findViewById<View>(id).visibility = if (account == null) View.GONE else View.VISIBLE
-        text(R.id.backup_note, "Yalnızca kategorilere eklediğiniz desenler yedeklenir. Drive'da \"${DriveSync.ROOT}\" klasöründe dururlar. " +
+        text(R.id.backup_note, "Yalnızca kategorilere eklediğiniz desenler yedeklenir. Değişiklikler hemen yüklenir; kalan olursa günde bir kez yeniden denenir. Drive'da \"${DriveSync.ROOT}\" klasöründe dururlar. " +
             "Uygulama Drive'ınızdaki diğer dosyaları göremez.\n\nKategoriden çıkardığınız desenler Drive'dan silinmez, ama geri yüklenmez.")
     }
 
@@ -534,6 +535,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, MENU_SHARE, 0, R.string.share).setIcon(R.drawable.ic_share).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, MENU_COPY, 1, R.string.copy_usb).setIcon(R.drawable.ic_copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, MENU_ADD, 2, R.string.add_to_category).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            menu.add(0, MENU_RENAME, 2, "Adını değiştir").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             if (inCategories) menu.add(0, MENU_REMOVE, 3, "Kategoriden çıkar").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             else menu.add(0, MENU_DELETE_FILES, 3, "Telefondan sil").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             menu.add(0, MENU_ALL, 4, "Tümünü seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
@@ -542,6 +544,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
         override fun onItemCheckedStateChanged(mode: ActionMode, position: Int, id: Long, checked: Boolean) {
             mode.title = "${grid.checkedItemCount} seçili"
+            mode.menu.findItem(MENU_RENAME)?.isVisible = grid.checkedItemCount == 1
         }
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (item.itemId == MENU_ALL) {
@@ -555,6 +558,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_SHARE -> sharer.ask(files)
                 MENU_DELETE_FILES -> deleteFiles(chosen.map { File(it.docId) })
                 MENU_DELETE_FOLDER -> if (inCategories) deleteCategories(chosen.map { it.name }) else deleteFolders(chosen.map { File(it.docId) })
+                MENU_RENAME -> chosen.singleOrNull()?.let { e -> dialogs.renameDesign(File(e.uri.path!!), category) { load() } }
                 MENU_COPY -> copier.start(files)
                 MENU_ADD -> dialogs.choose(files) { if (inCategories) load() }
                 MENU_REMOVE -> category?.let { c -> removeDesigns(c, files.map { it.second }) }

@@ -64,6 +64,19 @@ class DriveState(private val file: File) {
         folder(category)?.let { (id, _) -> obj("changes").put(id, true) }
         obj("folders").remove(category); obj("files").remove(category); save()
     }
+    /** Desenin adı telefonda değiştikten sonra çağrılır; Drive'daki kopyanın adı sonraki yüklemede değişir. */
+    fun renamed(category: String, from: String, to: File) = synchronized(lock) {
+        obj("files").optJSONObject(category)?.let { o -> o.remove(from)?.let { o.put(to.name, it) } }
+        folder(category)?.let { (id, _) -> obj("renames").put("$id/${md5(to.readBytes())}", to.name) }
+        save()
+    }
+    /** "<klasör id>/<md5>" → yeni ad */
+    fun renames(): Map<String, String> = synchronized(lock) {
+        obj("renames").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+    }
+    fun renameDone(key: String, name: String) = synchronized(lock) {
+        obj("renames").let { if (it.optString(key) == name) it.remove(key) }; save()
+    }
     fun mark(key: String, deleted: Boolean) = synchronized(lock) { obj("changes").put(key, deleted); save() }
     fun changes(): Map<String, Boolean> = synchronized(lock) {
         obj("changes").let { o -> o.keys().asSequence().associateWith { o.getBoolean(it) } }
@@ -219,7 +232,7 @@ class DriveSync(
         val work = store.list().filter { c ->
             state.pending(store, c).isNotEmpty() || state.folder(c).let { it == null || it.second != c }
         }
-        if (work.isEmpty() && !backupNeeded()) return 0
+        if (work.isEmpty() && !backupNeeded() && state.renames().isEmpty()) return 0
         val root = rootFolder()
         var uploaded = 0
         for (category in work) {
@@ -246,8 +259,26 @@ class DriveSync(
                 progress()
             }
         }
+        renameDesigns()
         if (backupNeeded()) saveBackup(root)
         return uploaded
+    }
+
+    private fun renameDesigns() {
+        for ((folder, renames) in state.renames().entries.groupBy { it.key.substringBefore('/') }) {
+            val remote = try { api.children(folder) } catch (e: DriveException) { if (e.status == 404) emptyList() else throw e }
+            val items = renames.associate { (key, _) -> key to remote.firstOrNull { !it.isFolder && it.md5 == key.substringAfter('/') } }
+            // Adı değişecek olanların eski adları boşalacağı için dolu sayılmaz
+            val names = (remote - items.values.filterNotNull().toSet()).mapTo(HashSet()) { it.name.lowercase() }
+            for ((key, name) in renames) {
+                items[key]?.let { item ->
+                    val free = freeName(name, names)
+                    if (item.name != free) api.rename(item.id, free)
+                    names.add(free.lowercase())
+                }
+                state.renameDone(key, name)
+            }
+        }
     }
 
     private fun backupNeeded() = state.changes().isNotEmpty() || settings != null && settings.toString() != state.settings

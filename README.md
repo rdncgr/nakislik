@@ -12,11 +12,12 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Paylaşma: asıl desen dosyası ya da resim olarak
 - Arama, sıralama, kasnağa göre filtre; kalıcı küçük resim önbelleği
 - Çoklu seçim ve USB belleğe doğrulamalı kopyalama (var olan dosyanın üzerine yazmaz)
+- Ad değiştirme: telefondaki ya da kategorideki desenin adı değişir, uzantısı aynı kalır; Drive'daki kopyanın adı da güncellenir
 - Silme: seçilen desenler ya da klasördeki desenler telefondan silinir (desen olmayan dosyalara dokunmaz)
 - Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz)
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
 - WhatsApp, e-posta ya da dosya yöneticisinde bir desene dokununca "Birlikte aç" listesinde çıkar
-- Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir
+- Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir (hemen; kalan olursa günde bir kez yeniden denenir)
   ve yeni telefonda geri yüklenir (Drive'daki desenleri silmez, üzerine yazmaz; silinenler ve ayarlar `yedek.json`'da). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
 
 DST, EXP ve 10o dosyalarında iplik rengi bulunmaz; bu dosyalarda temsilî renkler gösterilir.

@@ -22,6 +22,7 @@ import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -33,6 +34,8 @@ object Drive {
     private const val SCOPE = "https://www.googleapis.com/auth/drive.file"
     const val ACCOUNT_TYPE = "com.google"
     private const val JOB = 1
+    private const val JOB_DAILY = 2
+    private const val DAY = 24 * 60 * 60 * 1000L
 
     private lateinit var storeOrNull: CategoryStore
     private lateinit var stateOrNull: DriveState
@@ -55,15 +58,26 @@ object Drive {
     /** Yüklenecek desen varsa, internet olunca çalışacak işi kurar. */
     fun schedule(c: Context) {
         if (Prefs(c).driveAccount == null) return
+        scheduleDaily(c)
         c.getSystemService(JobScheduler::class.java).schedule(
             JobInfo.Builder(JOB, ComponentName(c, DriveJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
                 .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build()
         )
     }
 
+    /** Hata ya da kapanma yüzünden kalan bir şey varsa uygulama açılmasa da günde bir kez yüklenir. */
+    fun scheduleDaily(c: Context) {
+        val jobs = c.getSystemService(JobScheduler::class.java)
+        // Yeniden kurmak 24 saati baştan başlatır
+        if (Prefs(c).driveAccount == null || jobs.getPendingJob(JOB_DAILY) != null) return
+        jobs.schedule(JobInfo.Builder(JOB_DAILY, ComponentName(c, DriveJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(DAY).setPersisted(true).build())
+    }
+
     fun disconnect(c: Context) {
-        c.getSystemService(JobScheduler::class.java).cancel(JOB)
+        c.getSystemService(JobScheduler::class.java).run { cancel(JOB); cancel(JOB_DAILY) }
         Prefs(c).apply { driveAccount = null; driveError = null; restorePending = false }
         changed()
     }
@@ -116,17 +130,17 @@ object Drive {
 
 class DriveJob : JobService() {
     private companion object { val worker = Executors.newSingleThreadExecutor() } // aynı anda tek yükleme
-    @Volatile private var running: JobParameters? = null
+    private val running = ConcurrentHashMap<Int, JobParameters>() // anlık ve günlük iş çakışabilir
 
     override fun onStartJob(p: JobParameters): Boolean {
-        running = p
+        running[p.jobId] = p
         worker.execute {
-            val retry = Drive.sync(applicationContext) { running !== p }
-            if (running === p) jobFinished(p, retry)
+            val retry = Drive.sync(applicationContext) { running[p.jobId] !== p }
+            if (running.remove(p.jobId, p)) jobFinished(p, retry)
         }
         return true
     }
-    override fun onStopJob(p: JobParameters): Boolean { running = null; return true }
+    override fun onStopJob(p: JobParameters): Boolean { running.remove(p.jobId); return true }
 }
 
 /** Google hesabı seçme, izin isteme ve yedekten geri yükleme. [restored] geri yükleme bitince çağrılır. */

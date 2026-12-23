@@ -29,6 +29,18 @@ class FileOpsTest {
         assertEquals(2, File(root, "k").list()!!.size)
     }
 
+    @Test fun renamingKeepsExtensionAndOtherFiles() {
+        val f = put("gül.v2.VP3"); put("Lale.vp3", 2)
+        assertEquals("kırmızı gül.VP3", FileOps.rename(f, "kırmızı gül").name)
+        assertFalse(f.exists())
+        val g = File(root, "kırmızı gül.VP3")
+        for (bad in listOf("", " ", ".x", "a/b", "a:b", "lale", "ş".repeat(130)))
+            try { FileOps.rename(g, bad); fail(bad) } catch (_: java.io.IOException) {}
+        assertArrayEquals(byteArrayOf(1), g.readBytes()); assertArrayEquals(byteArrayOf(2), File(root, "Lale.vp3").readBytes())
+        assertEquals("Kırmızı Gül.VP3", FileOps.rename(g, "Kırmızı Gül").name)
+        assertEquals(setOf("Kırmızı Gül.VP3", "Lale.vp3"), root.list()!!.toSet())
+    }
+
     @Test fun deletingFolderKeepsOtherFiles() {
         put("A/x.vp3"); put("A/y.PES"); put("A/foto.jpg"); put("A/alt/z.vp3"); put("B/x.vp3")
         assertEquals(2, FileOps.others(File(root, "A")))

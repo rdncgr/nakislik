@@ -140,6 +140,31 @@ class DriveSyncTest {
         assertEquals("Yeni", DriveState(File(dir, "drive.json")).folder("Yeni")!!.second)
     }
 
+    private fun rename(c: String, from: String, to: String) = state.renamed(c, from, FileOps.rename(store.file(c, from), to))
+
+    @Test fun renamedDesignIsRenamedInDrive() {
+        store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); store.add("A", "y.vp3", byteArrayOf(2)); sync()
+        rename("A", "x.vp3", "gül"); store.add("A", "z.vp3", byteArrayOf(3)); rename("A", "z.vp3", "lale")
+        assertEquals(1, sync()); assertEquals(3, uploads)
+        assertEquals(listOf("A/gül.vp3", "A/lale.vp3", "A/y.vp3"), tree())
+        assertTrue(state.renames().isEmpty()); assertEquals(0, sync())
+        // Adları karşılıklı değiştirme
+        rename("A", "gül.vp3", "ara"); rename("A", "y.vp3", "gül"); sync()
+        assertEquals(listOf("A/ara.vp3", "A/gül.vp3", "A/lale.vp3"), tree())
+        newPhone(); restore()
+        assertEquals(listOf("A/ara.vp3", "A/gül.vp3", "A/lale.vp3"), local())
+    }
+
+    @Test fun renameWaitsForConnectionAndSurvivesDeletedFolder() {
+        store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); sync()
+        rename("A", "x.vp3", "b"); failWith = 503 to ""
+        try { sync(); fail() } catch (_: DriveException) {}
+        failWith = null; rename("A", "b.vp3", "c"); sync()
+        assertEquals(listOf("A/c.vp3"), tree())
+        rename("A", "c.vp3", "d"); state.removedCategory(store, "A"); store.delete("A"); sync()
+        assertTrue(state.renames().isEmpty())
+    }
+
     @Test fun trashedFolderIsRecreated() {
         store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); sync()
         nodes.values.first { it.name == "A" }.trashed = true

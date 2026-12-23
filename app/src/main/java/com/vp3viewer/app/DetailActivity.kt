@@ -30,6 +30,7 @@ class DetailActivity : AppCompatActivity() {
         private const val MENU_COPY = 1
         private const val MENU_ADD = 2
         private const val MENU_DELETE = 3
+        private const val MENU_RENAME = 4
         private const val MENU_FABRIC = 100
     }
 
@@ -52,6 +53,8 @@ class DetailActivity : AppCompatActivity() {
         if (source == null) { finish(); return }
         uri = source
         name = intent.getStringExtra(EXTRA_NAME) ?: ""
+        // Ekran yeniden kurulurken adı değişmiş deseni bul
+        if (!incoming) savedInstanceState?.getString(EXTRA_NAME)?.let { renamed(File(File(uri.path!!).parentFile, it)) }
         title = name
         view = findViewById(R.id.design)
         view.fabric = Prefs(this).fabric
@@ -161,6 +164,12 @@ class DetailActivity : AppCompatActivity() {
 
     private val category get() = intent.getStringExtra(EXTRA_CATEGORY)
 
+    private fun renamed(file: File) {
+        uri = Uri.fromFile(file)
+        name = file.name
+        title = name
+    }
+
     private fun delete() {
         val c = category
         MaterialAlertDialogBuilder(this)
@@ -182,6 +191,7 @@ class DetailActivity : AppCompatActivity() {
         if (Formats.isEmbroidery(name)) {
             if (incoming) menu.add(0, MENU_COPY, 0, R.string.copy_usb) else menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         }
+        if (!incoming) menu.add(0, MENU_RENAME, 1, "Adını değiştir")
         if (!incoming) menu.add(0, MENU_DELETE, 5, if (category == null) "Telefondan sil" else "Kategoriden çıkar")
         val sub = menu.addSubMenu("Kumaş rengi")
         for (f in Fabric.entries) sub.add(1, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == view.fabric
@@ -193,6 +203,7 @@ class DetailActivity : AppCompatActivity() {
         when (item.itemId) {
             android.R.id.home -> finish()
             MENU_DELETE -> delete()
+            MENU_RENAME -> CategoryDialogs(this).renameDesign(File(uri.path!!), category, ::renamed)
             MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
@@ -210,6 +221,7 @@ class DetailActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         copier.save(outState)
+        if (::name.isInitialized) outState.putString(EXTRA_NAME, name)
     }
 
     @Deprecated("Deprecated in Java")
