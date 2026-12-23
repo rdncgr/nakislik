@@ -41,6 +41,7 @@ class DetailActivity : AppCompatActivity() {
         private const val MENU_RENAME = 4
         private const val MENU_STAR = 5
         private const val MENU_NOTE = 6
+        private const val MENU_MACHINE = 7
         private const val MENU_FABRIC = 100
     }
 
@@ -324,6 +325,7 @@ class DetailActivity : AppCompatActivity() {
             menu.add(0, MENU_NOTE, 0, if (n?.text.isNullOrEmpty()) "Not ekle" else "Notu düzenle")
         }
         if (Formats.isEmbroidery(name)) {
+            menu.add(0, MENU_MACHINE, 0, "Makineye gönder (WiFi)")
             if (incoming) menu.add(0, MENU_COPY, 0, R.string.copy_usb) else menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         }
         if (!incoming) menu.add(0, MENU_RENAME, 1, "Adını değiştir")
@@ -340,6 +342,7 @@ class DetailActivity : AppCompatActivity() {
             MENU_DELETE -> delete()
             MENU_STAR -> note.let { saveNote(it?.star != true, it?.text.orEmpty()) }
             MENU_NOTE -> editNote()
+            MENU_MACHINE -> ShareHelper(this).toMachine(listOf(uri to name))
             MENU_RENAME -> CategoryDialogs(this).renameDesign(File(uri.path!!), category, ::renamed)
             MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))

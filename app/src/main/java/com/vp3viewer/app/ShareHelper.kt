@@ -21,14 +21,23 @@ class ShareHelper(private val activity: Activity) {
     fun ask(files: List<Pair<Uri, String>>) {
         if (files.isEmpty()) return
         if (files.size > MAX) { message("Bir seferde en fazla $MAX desen paylaşılabilir."); return }
-        if (files.none { Formats.isReadable(it.second) }) { prepare(files, false); return }
+        if (files.none { Formats.isReadable(it.second) }) { prepare(files, false) { send(it, false) }; return }
         val what = if (files.size == 1) "\"${files[0].second}\"" else "${files.size} desen"
         MaterialAlertDialogBuilder(activity).setTitle("$what paylaş")
-            .setItems(arrayOf("Desen dosyası olarak\n(makinede açılır)", "Resim olarak\n(yalnızca görüntü)")) { _, i -> prepare(files, i == 1) }
+            .setItems(arrayOf("Desen dosyası olarak\n(makinede açılır)", "Resim olarak\n(yalnızca görüntü)")) { _, i -> prepare(files, i == 1) { send(it, i == 1) } }
             .setNegativeButton("Vazgeç", null).show()
     }
 
-    private fun prepare(files: List<Pair<Uri, String>>, asImage: Boolean) {
+    /** Desenleri CREATIVATE Vault sayfasına götürür. */
+    fun toMachine(files: List<Pair<Uri, String>>) {
+        if (files.isEmpty()) return
+        if (files.size > MAX) { message("Bir seferde en fazla $MAX desen gönderilebilir."); return }
+        prepare(files, false) {
+            activity.startActivity(Intent(activity, VaultActivity::class.java).putParcelableArrayListExtra(VaultActivity.EXTRA_FILES, ArrayList(it)))
+        }
+    }
+
+    private fun prepare(files: List<Pair<Uri, String>>, asImage: Boolean, done: (List<Uri>) -> Unit) {
         val dialog = MaterialAlertDialogBuilder(activity).setMessage("Hazırlanıyor…").setCancelable(false).show()
         thread {
             val failed = ArrayList<String>()
@@ -57,9 +66,9 @@ class ShareHelper(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 dialog.dismiss()
-                if (failed.isEmpty()) send(ready, asImage)
+                if (failed.isEmpty()) done(ready)
                 else MaterialAlertDialogBuilder(activity).setMessage("Hazırlanamayanlar:\n" + failed.joinToString("\n"))
-                    .setPositiveButton(if (ready.isEmpty()) "Tamam" else "Kalanları paylaş") { _, _ -> if (ready.isNotEmpty()) send(ready, asImage) }.show()
+                    .setPositiveButton(if (ready.isEmpty()) "Tamam" else "Kalanlarla devam et") { _, _ -> if (ready.isNotEmpty()) done(ready) }.show()
             }
         }
     }

@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_DELETE_FILES = 14
         const val MENU_DELETE_FOLDER = 15
         const val MENU_DUPLICATES = 16
+        const val MENU_MACHINE = 17
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
         val SYSTEM_DIRS = setOf("Download", "Documents", "Pictures", "DCIM", "Movies", "Music", "Android")
@@ -564,6 +565,7 @@ class MainActivity : AppCompatActivity() {
             }
             menu.add(0, MENU_SHARE, 0, R.string.share).setIcon(R.drawable.ic_share).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, MENU_COPY, 1, R.string.copy_usb).setIcon(R.drawable.ic_copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, MENU_MACHINE, 2, "Makineye gönder (WiFi)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             menu.add(0, MENU_ADD, 2, R.string.add_to_category).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             menu.add(0, MENU_RENAME, 2, "Adını değiştir").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             if (inCategories) menu.add(0, MENU_REMOVE, 3, "Kategoriden çıkar").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
@@ -586,6 +588,7 @@ class MainActivity : AppCompatActivity() {
             mode.finish()
             when (item.itemId) {
                 MENU_SHARE -> sharer.ask(files)
+                MENU_MACHINE -> sharer.toMachine(files)
                 MENU_DELETE_FILES -> deleteFiles(chosen.map { File(it.docId) })
                 MENU_DELETE_FOLDER -> if (inCategories) deleteCategories(chosen.map { it.name }) else deleteFolders(chosen.map { File(it.docId) })
                 MENU_RENAME -> chosen.singleOrNull()?.let { e -> dialogs.renameDesign(File(e.uri.path!!), category) { load() } }

@@ -16,6 +16,7 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Favori ve not: desenin içeriğine bağlıdır, dosya taşınsa ya da adı değişse de kalır; notlarda da arama yapılır
 - Aynı desenleri bulma: içeriği birebir aynı dosyaları gösterir, fazla kopyaları siler (her desenden en az biri kalır)
 - Dikiş sırasını oynatma ve tahminî dikim süresi (dakikada ortalama 650 dikiş, renk değişimi başına 1,5 dakika)
+- Makineye gönder (WiFi): CREATIVATE Vault sitesini uygulama içinde açar, sayfa dosya isteyince seçili desenleri verir; girişi ve göndermeyi kullanıcı yapar (hizmetin koşulları otomatik erişimi yasaklar)
 - Silme: seçilen desenler ya da klasördeki desenler telefondan silinir (desen olmayan dosyalara dokunmaz)
 - Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz). WhatsApp'ta arşive dokununca da önerilir
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
@@ -48,6 +49,7 @@ Beklenen sonuçlar `py -X utf8 tools/make_fixtures.py` ile pyembroidery'den üre
 - `Device.kt` — cihaz taraması ve depolama izni; `ShareHelper.kt` — paylaşma
 - `FileOps.kt` — dosya kaydetme ve silme; `Extract.kt` — "Aç" ve arşivden ayıklama
 - `Notes.kt` — favori ve notlar; `Duplicates.kt` — aynı desenler; `Playback.kt` — dikiş sırası ve süre tahmini
+- `VaultActivity.kt` — CREATIVATE Vault sayfası
 - `MainActivity.kt` — Telefon, Kategoriler ve Yedek sekmeleri; `DetailActivity.kt` — büyük önizleme
 
 Format bilgisi ve paletler [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT) projesinden uyarlanmıştır.
