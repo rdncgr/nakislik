@@ -45,9 +45,10 @@ object Renderer {
     /**
      * @param scale birim (0.1 mm) başına piksel
      * @param visible yalnızca bu alana değen dikişler çizilir (desen biriminde)
+     * @param from, to yalnızca bu sıradaki noktalara giden dikişler çizilir (bkz. [Playback])
      * @param cancelled true dönerse çizim yarıda bırakılır
      */
-    fun draw(c: Canvas, design: Design, scale: Float, visible: RectF? = null, cancelled: () -> Boolean = { false }) {
+    fun draw(c: Canvas, design: Design, scale: Float, visible: RectF? = null, from: Int = 0, to: Int = Int.MAX_VALUE, cancelled: () -> Boolean = { false }) {
         val width = max(THREAD, 1.2f / scale)
         val detailed = width * scale >= 2.5f
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -55,12 +56,17 @@ object Renderer {
             strokeCap = Paint.Cap.ROUND
         }
         var counter = 0
+        var start = 0
         for (b in design.blocks) {
+            val first = max(1, from - start)
+            val end = minOf(b.size, to - start)
+            start += b.size
+            if (first >= end) continue
             val rgb = b.thread.rgb
             val body = IntArray(SHADES) { tone(rgb, 0.78f + 0.34f * it / (SHADES - 1)) }
             val shine = IntArray(SHADES) { mix(body[it], 0.18f + 0.30f * it / (SHADES - 1)) }
             val edge = tone(rgb, 0.52f)
-            for (i in 1 until b.size) {
+            for (i in first until end) {
                 if (++counter and 0xFFF == 0 && cancelled()) return
                 if (b.jumps[i]) continue
                 val x0 = b.xs[i - 1]; val y0 = b.ys[i - 1]

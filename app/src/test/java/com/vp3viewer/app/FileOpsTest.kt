@@ -41,6 +41,31 @@ class FileOpsTest {
         assertEquals(setOf("Kırmızı Gül.VP3", "Lale.vp3"), root.list()!!.toSet())
     }
 
+    @Test fun duplicatesAreFoundAndOneAlwaysStays() {
+        val wa = put("WhatsApp/Media/x.vp3", 1).apply { setLastModified(1000) }
+        val a = put("Desen/a.vp3", 1).apply { setLastModified(9000) }; val b = put("Desen/b.vp3", 1).apply { setLastModified(5000) }
+        val c = put("Desen/c.vp3", 2); val empty = put("bos.vp3").apply { writeBytes(ByteArray(0)) }; val empty2 = put("bos2.vp3").apply { writeBytes(ByteArray(0)) }
+        val all = listOf(wa, a, b, c, empty, empty2)
+        assertEquals(listOf(listOf(b, a, wa)), Duplicates.find(all) { md5(it.readBytes()) })
+        assertEquals(emptyList<Any>(), Duplicates.find(all) { null })
+        assertFalse(Duplicates.delete(b, b)); assertFalse(Duplicates.delete(c, b))
+        assertFalse(Duplicates.delete(b, File(root, "yok.vp3"))); assertTrue(b.exists())
+        assertTrue(Duplicates.delete(wa, b)); assertFalse(wa.exists())
+    }
+
+    @Test fun playbackFollowsStitchOrder() {
+        fun block(vararg jumps: Boolean) = ColorBlock(ThreadInfo(0), FloatArray(jumps.size) { it * 10f }, FloatArray(jumps.size), jumps)
+        val d = Design(listOf(block(true, false, false), block(true, false)), true)
+        val p = Playback(d)
+        assertEquals(5, p.total)
+        assertEquals(listOf(0, 0, 1, 2, 2, 3), (0..5).map(p::stitches))
+        assertEquals(listOf(0, 0, 0, 0, 1, 1), (0..5).map(p::block))
+        assertEquals(20f, p.point(3).first, 0f); assertEquals(10f, p.point(99).first, 0f)
+        assertEquals("yaklaşık 2 dk", sewingTime(d))
+        fun long(n: Int) = Design(listOf(ColorBlock(ThreadInfo(0), FloatArray(n), FloatArray(n), BooleanArray(n))), true)
+        assertEquals("yaklaşık 1 sa", sewingTime(long(39_000))); assertEquals("yaklaşık 1 sa 15 dk", sewingTime(long(48_750)))
+    }
+
     @Test fun deletingFolderKeepsOtherFiles() {
         put("A/x.vp3"); put("A/y.PES"); put("A/foto.jpg"); put("A/alt/z.vp3"); put("B/x.vp3")
         assertEquals(2, FileOps.others(File(root, "A")))

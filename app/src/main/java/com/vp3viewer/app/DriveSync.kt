@@ -90,6 +90,10 @@ class DriveState(private val file: File) {
     var settings: String?
         get() = synchronized(lock) { json.optString("settings").ifEmpty { null } }
         set(v) = synchronized(lock) { json.put("settings", v); save() }
+    /** Yedeğe son yazılan notların özeti */
+    var notes: String
+        get() = synchronized(lock) { json.optString("notes") }
+        set(v) = synchronized(lock) { json.put("notes", v); save() }
     fun clear() = synchronized(lock) { json = JSONObject(); save() }
 
     fun pending(store: CategoryStore, category: String) = store.designs(category).filter { !isUploaded(category, it) }
@@ -220,7 +224,7 @@ fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString(
  */
 class DriveSync(
     private val store: CategoryStore, private val state: DriveState, private val api: DriveApi,
-    private val settings: JSONObject? = null
+    private val settings: JSONObject? = null, private val notes: NoteStore? = null
 ) {
     companion object {
         const val ROOT = "VP3 Görüntüleyici"
@@ -281,7 +285,8 @@ class DriveSync(
         }
     }
 
-    private fun backupNeeded() = state.changes().isNotEmpty() || settings != null && settings.toString() != state.settings
+    private fun backupNeeded() = state.changes().isNotEmpty() || settings != null && settings.toString() != state.settings ||
+        notes != null && notes.stamp() != state.notes
 
     private fun saveBackup(root: String) {
         val file = api.children(root).firstOrNull { it.name == BACKUP && !it.isFolder }
@@ -291,11 +296,15 @@ class DriveSync(
         val changes = state.changes()
         for ((k, v) in changes) if (v) deleted.put(k, true) else deleted.remove(k)
         if (settings != null) json.put("ayarlar", settings)
+        val stamp = notes?.stamp()
+        val hasNotes = notes != null && !notes.isEmpty()
+        if (hasNotes) json.put("notlar", notes!!.mergedInto(json.optJSONObject("notlar") ?: JSONObject()))
         val text = json.toString()
-        if (file == null && deleted.length() == 0 && settings == null) Unit // yazılacak bir şey yok
+        if (file == null && deleted.length() == 0 && settings == null && !hasNotes) Unit // yazılacak bir şey yok
         else if (file == null) api.upload(BACKUP, root, text.toByteArray())
         else if (text != old) api.update(file.id, text.toByteArray())
         state.changesSaved(changes)
+        if (stamp != null) state.notes = stamp
         if (settings != null) state.settings = settings.toString()
     }
 
@@ -325,7 +334,7 @@ class DriveSync(
 class DriveRestore(private val store: CategoryStore, private val state: DriveState, private val api: DriveApi) {
 
     class Folder(val id: String, val name: String, val isNew: Boolean, val missing: List<DriveApi.Item>)
-    class Found(val folders: List<Folder>, val settings: JSONObject?) {
+    class Found(val folders: List<Folder>, val settings: JSONObject?, val notes: JSONObject? = null) {
         val categories get() = folders.count { it.isNew || it.missing.isNotEmpty() }
         val designs get() = folders.sumOf { it.missing.size }
         val isEmpty get() = categories == 0
@@ -346,7 +355,7 @@ class DriveRestore(private val store: CategoryStore, private val state: DriveSta
             Folder(f.id, here ?: clean(f.name), here == null, api.children(f.id)
                 .filter { !it.isFolder && Formats.isEmbroidery(it.name) && "${f.id}/${it.md5}" !in deleted && have.add(it.md5) })
         }
-        return Found(folders, backup?.optJSONObject("ayarlar"))
+        return Found(folders, backup?.optJSONObject("ayarlar"), backup?.optJSONObject("notlar"))
     }
 
     fun run(found: Found, progress: (done: Int) -> Unit = {}) {

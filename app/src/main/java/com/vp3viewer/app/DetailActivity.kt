@@ -4,13 +4,21 @@ import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.text.InputFilter
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
@@ -31,12 +39,17 @@ class DetailActivity : AppCompatActivity() {
         private const val MENU_ADD = 2
         private const val MENU_DELETE = 3
         private const val MENU_RENAME = 4
+        private const val MENU_STAR = 5
+        private const val MENU_NOTE = 6
         private const val MENU_FABRIC = 100
     }
 
     private lateinit var uri: Uri
     private lateinit var name: String
     private lateinit var view: DesignView
+    /** Favori ve not dosyanın içeriğine bağlıdır; dosya okununca bilinir */
+    private var hash: String? = null
+    private val note get() = Drive.notes(this).get(hash)
     private val copier = CopyHelper(this)
     /** WhatsApp gibi başka bir uygulamadan mı açıldı */
     private val incoming get() = intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND
@@ -61,8 +74,10 @@ class DetailActivity : AppCompatActivity() {
 
         thread {
             val result = try {
-                if (incoming) identify()
-                Result.success(if (Formats.isReadable(name)) Library.readDesign(this, name, uri) else null)
+                if (incoming && identify()) return@thread openArchive()
+                val bytes = Library.readBytes(this, uri)
+                hash = md5(bytes)
+                Result.success(if (Formats.isReadable(name)) Formats.read(name, bytes) else null)
             } catch (e: Exception) {
                 Result.failure(e)
             } catch (e: OutOfMemoryError) {
@@ -75,6 +90,7 @@ class DetailActivity : AppCompatActivity() {
                 if (incoming && !Formats.isEmbroidery(name)) { reject(result.exceptionOrNull()); return@runOnUiThread }
                 invalidateOptionsMenu()
                 showActions()
+                showNote()
                 result.fold({ d ->
                     if (d != null) show(d) else findViewById<TextView>(R.id.info).text =
                         "Bu formatın önizlemesi yok, ama creative expression 750 dosyayı açabilir."
@@ -85,13 +101,22 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
-    /** Gelen dosyanın adını öğrenir; uzantı tanınmıyorsa içeriğine bakar. */
-    private fun identify() {
+    /** Gelen dosyanın adını öğrenir; uzantı tanınmıyorsa içeriğine bakar. @return dosya bir arşiv mi */
+    private fun identify(): Boolean {
         name = try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
         } catch (_: Exception) { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "desen"
-        if (!Formats.isEmbroidery(name)) Formats.detect(Library.readBytes(this, uri))?.let { name += ".$it" }
+        if (Formats.isEmbroidery(name)) return false
+        if (contentResolver.openInputStream(uri)?.use { Archives.isArchive(Archives.head(it)) } == true) return true
+        Formats.detect(Library.readBytes(this, uri))?.let { name += ".$it" }
+        return false
+    }
+
+    /** ZIP ve RAR bazı uygulamalardan türü belirsiz dosya olarak gelir. */
+    private fun openArchive() = runOnUiThread {
+        startActivity(Intent(Intent.ACTION_VIEW, uri, this, MainActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        finish()
     }
 
     private fun reject(error: Throwable?) {
@@ -106,6 +131,7 @@ class DetailActivity : AppCompatActivity() {
         val tr = Locale("tr")
         findViewById<TextView>(R.id.info).text = buildString {
             append(String.format(tr, "%.1f × %.1f mm  ·  %,d dikiş  ·  %d renk", d.widthMm, d.heightMm, d.stitchCount, d.blocks.size))
+            append("\nTahminî dikim süresi: ${sewingTime(d)}")
             if (!d.hasColors) append("\nBu dosyada iplik rengi yok; gösterilen renkler temsilîdir.")
             if (d.stitchCount > MACHINE_MAX_STITCHES) append("\n⚠ Makinenin sınırı olan yaklaşık 500.000 dikişi aşıyor.")
             if (Hoop.smallestFor(d.widthMm, d.heightMm) == null) append("\n⚠ Makinenin hiçbir kasnağına sığmıyor.")
@@ -129,7 +155,8 @@ class DetailActivity : AppCompatActivity() {
             MaterialAlertDialogBuilder(this).setTitle("Kasnak")
                 .setSingleChoiceItems(hoops.toTypedArray(), 1 + (view.hoop?.ordinal ?: -1)) { w, i -> choose(i); w.dismiss() }.show()
         }
-        chip.visibility = View.VISIBLE
+        findViewById<View>(R.id.design_chips).visibility = View.VISIBLE
+        findViewById<Chip>(R.id.watch).setOnClickListener { if (player == null) startPlayer(d) else stopPlayer() }
 
         val list = findViewById<LinearLayout>(R.id.colors)
         val density = resources.displayMetrics.density
@@ -149,6 +176,108 @@ class DetailActivity : AppCompatActivity() {
             row.findViewById<TextView>(R.id.count).text = String.format(tr, "%,d dikiş", b.stitchCount)
             list.addView(row)
         }
+    }
+
+    // ---------- Dikiş sırasını izleme ----------
+
+    /** Oynatıcı açıkken her karede çağrılan iş */
+    private var player: Runnable? = null
+    private var playing = false
+    private var position = 0f
+
+    private fun startPlayer(d: Design) {
+        val p = view.playback ?: return
+        val seek = findViewById<SeekBar>(R.id.seek)
+        val label = findViewById<TextView>(R.id.play_text)
+        val tr = Locale("tr")
+        fun show() {
+            val at = position.toInt().coerceIn(1, p.total)
+            view.limit = if (at >= p.total) Int.MAX_VALUE else at
+            label.text = String.format(tr, "%,d / %,d\n%d. renk", p.stitches(at), d.stitchCount, p.block(at) + 1)
+        }
+        var last = 0L
+        player = object : Runnable {
+            override fun run() {
+                if (!playing || isDestroyed) return
+                val now = SystemClock.uptimeMillis()
+                if (last > 0) position += (now - last).coerceAtMost(100) * p.total / p.millis.toFloat()
+                last = now
+                if (position >= p.total) { position = p.total.toFloat(); setPlaying(false) }
+                seek.progress = position.toInt()
+                show()
+                if (playing) view.postOnAnimation(this) else last = 0
+            }
+        }
+        seek.max = p.total
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, value: Int, user: Boolean) { if (user) { position = value.toFloat(); show() } }
+            override fun onStartTrackingTouch(s: SeekBar) { setPlaying(false); last = 0 }
+            override fun onStopTrackingTouch(s: SeekBar) {}
+        })
+        findViewById<View>(R.id.play).setOnClickListener {
+            last = 0
+            if (!playing && position >= p.total) position = 0f
+            setPlaying(!playing)
+        }
+        findViewById<View>(R.id.player).visibility = View.VISIBLE
+        findViewById<Chip>(R.id.watch).apply { text = "İzlemeyi kapat"; setChipIconResource(R.drawable.ic_close) }
+        position = 0f
+        setPlaying(true)
+    }
+
+    private fun setPlaying(on: Boolean) {
+        playing = on
+        findViewById<ImageButton>(R.id.play).apply {
+            setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_play)
+            contentDescription = if (on) "Duraklat" else "Oynat"
+        }
+        player?.let { view.removeCallbacks(it); if (on) view.postOnAnimation(it) }
+    }
+
+    private fun stopPlayer() {
+        setPlaying(false)
+        player = null
+        view.limit = Int.MAX_VALUE
+        findViewById<View>(R.id.player).visibility = View.GONE
+        findViewById<Chip>(R.id.watch).apply { text = "Dikişi izle"; setChipIconResource(R.drawable.ic_play) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (playing) setPlaying(false)
+    }
+
+    // ---------- Favori ve not ----------
+
+    private fun showNote() = findViewById<TextView>(R.id.note).run {
+        text = note?.text
+        visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        setOnClickListener { editNote() }
+    }
+
+    private fun saveNote(star: Boolean, text: String) {
+        Drive.notes(this).set(hash ?: return, star, text)
+        showNote()
+        invalidateOptionsMenu()
+        Drive.schedule(this)
+    }
+
+    private fun editNote() {
+        val input = EditText(this).apply {
+            setText(note?.text); setSelection(text.length)
+            hint = "Örneğin: Havluya diktim, 40 numara iplik"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(InputFilter.LengthFilter(2000))
+            maxLines = 8
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val dialog = MaterialAlertDialogBuilder(this).setTitle("Not")
+            .setView(FrameLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(input) })
+            .setPositiveButton("Kaydet") { _, _ -> saveNote(note?.star == true, input.text.toString().trim()) }
+            .setNegativeButton("Vazgeç", null).create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        input.requestFocus()
     }
 
     private fun showActions() {
@@ -188,6 +317,12 @@ class DetailActivity : AppCompatActivity() {
     private fun addToCategory() = CategoryDialogs(this).choose(listOf(uri to name)) {}
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        if (hash != null && Formats.isEmbroidery(name)) {
+            val n = note
+            menu.add(0, MENU_STAR, 0, if (n?.star == true) "Favorilerden çıkar" else "Favorilere ekle")
+                .setIcon(if (n?.star == true) R.drawable.ic_star else R.drawable.ic_star_border).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, MENU_NOTE, 0, if (n?.text.isNullOrEmpty()) "Not ekle" else "Notu düzenle")
+        }
         if (Formats.isEmbroidery(name)) {
             if (incoming) menu.add(0, MENU_COPY, 0, R.string.copy_usb) else menu.add(0, MENU_ADD, 0, R.string.add_to_category)
         }
@@ -203,6 +338,8 @@ class DetailActivity : AppCompatActivity() {
         when (item.itemId) {
             android.R.id.home -> finish()
             MENU_DELETE -> delete()
+            MENU_STAR -> note.let { saveNote(it?.star != true, it?.text.orEmpty()) }
+            MENU_NOTE -> editNote()
             MENU_RENAME -> CategoryDialogs(this).renameDesign(File(uri.path!!), category, ::renamed)
             MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))

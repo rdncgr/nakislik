@@ -25,11 +25,14 @@ class DriveSyncTest {
     private lateinit var dir: File
     private lateinit var store: CategoryStore
     private lateinit var state: DriveState
+    private var clock = 100L
+    private lateinit var notes: NoteStore
 
     @Before fun start() {
         dir = Files.createTempDirectory("vp3test").toFile()
         store = CategoryStore(File(dir, "kategoriler"))
         state = DriveState(File(dir, "drive.json"))
+        notes = NoteStore(File(dir, "notlar.json")) { clock++ }
         server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         Thread {
             while (true) { val c = try { server.accept() } catch (_: java.io.IOException) { break }; c.use { serve(it) } }
@@ -101,7 +104,7 @@ class DriveSyncTest {
     }
 
     private val api get() = DriveApi("jeton", "http://127.0.0.1:${server.localPort}")
-    private fun sync(settings: String? = null) = DriveSync(store, state, api, settings?.let(::JSONObject)).run()
+    private fun sync(settings: String? = null) = DriveSync(store, state, api, settings?.let(::JSONObject), notes).run()
     private fun tree() = nodes.values.filter { it.data != null && !it.trashed && it.name != DriveSync.BACKUP }.map { nodes[it.parent]!!.name + "/" + it.name }.sorted()
 
     @Test fun uploadsIntoCategoryFoldersOnce() {
@@ -165,6 +168,26 @@ class DriveSyncTest {
         assertTrue(state.renames().isEmpty())
     }
 
+    @Test fun notesAreBackedUpMergedAndRestored() {
+        store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); sync()
+        assertEquals(0, nodes.values.count { it.name == DriveSync.BACKUP })
+        notes.set("a", true, "havlu"); notes.set("b", false, "eski"); sync()
+        assertEquals("havlu", NoteStore(File(dir, "notlar.json")).get("a")!!.text)
+        // İkinci telefon: kendi notunu ekler, birinin notunu siler, ötekine dokunmaz
+        newPhone(); notes.set("c", true, "")
+        restore().notes!!.let(notes::merge)
+        assertTrue(notes.get("a")!!.star); assertTrue(notes.get("c")!!.star)
+        notes.set("b", false, ""); sync("""{"kumas":"RED"}""")
+        assertNull(notes.get("b"))
+        newPhone(); val found = restore(); found.notes!!.let(notes::merge)
+        assertEquals("havlu", notes.get("a")!!.text); assertNull(notes.get("b")); assertTrue(notes.get("c")!!.star)
+        assertEquals("RED", found.settings!!.getString("kumas"))
+        // Yedekteki eski kayıt telefondaki yeniyi ezmez
+        notes.set("a", false, "yeni"); found.notes!!.let(notes::merge)
+        assertEquals("yeni", notes.get("a")!!.text)
+        assertEquals(1, nodes.values.count { it.name == DriveSync.BACKUP })
+    }
+
     @Test fun trashedFolderIsRecreated() {
         store.create("A"); store.add("A", "x.vp3", byteArrayOf(1)); sync()
         nodes.values.first { it.name == "A" }.trashed = true
@@ -191,6 +214,7 @@ class DriveSyncTest {
     private fun newPhone() {
         store = CategoryStore(File(dir, "yeni${System.nanoTime()}/kategoriler"))
         state = DriveState(File(dir, "yeni-${System.nanoTime()}.json"))
+        notes = NoteStore(File(dir, "not-${System.nanoTime()}.json")) { clock++ }
     }
     private fun restore() = DriveRestore(store, state, api).let { r -> r.find().also { r.run(it) } }
     private fun local() = store.list().flatMap { c -> store.designs(c).map { "$c/${it.name}" } }.sorted()

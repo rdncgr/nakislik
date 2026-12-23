@@ -44,6 +44,9 @@ object Drive {
         storeOrNull = CategoryStore(File(c.applicationContext.filesDir, "kategoriler"))
         stateOrNull = DriveState(File(c.applicationContext.filesDir, "drive.json"))
     }
+    private var notesOrNull: NoteStore? = null
+    @Synchronized fun notes(c: Context): NoteStore =
+        notesOrNull ?: NoteStore(File(c.applicationContext.filesDir, "notlar.json")).also { notesOrNull = it }
     fun store(c: Context): CategoryStore { init(c); return storeOrNull }
     fun state(c: Context): DriveState { init(c); return stateOrNull }
 
@@ -99,7 +102,7 @@ object Drive {
                 throw DriveException("Google izni gerekiyor. Yedek sekmesinde \"Şimdi yedekle\" düğmesine dokunun.", 0, false)
             synchronized(lock) {
                 val settings = if (prefs.restorePending) null else prefs.settings()
-                DriveSync(store(c), state(c), DriveApi(token), settings).run({ stopped() || prefs.driveAccount != account }, ::changed)
+                DriveSync(store(c), state(c), DriveApi(token), settings, notes(c)).run({ stopped() || prefs.driveAccount != account }, ::changed)
             }
             prefs.driveError = null
             return false
@@ -205,7 +208,8 @@ class DriveConnect(private val activity: Activity, private val restored: () -> U
                     prefs.driveAccount = name
                 }
                 prefs.driveError = null
-                Result.success(if (goal == Goal.UPLOAD) null else DriveRestore(Drive.store(activity), state, api).find())
+                Result.success(if (goal == Goal.UPLOAD) null else DriveRestore(Drive.store(activity), state, api).find()
+                    .also { it.notes?.let(Drive.notes(activity)::merge) })
             } catch (e: Exception) { Result.failure(e) }
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
@@ -218,6 +222,7 @@ class DriveConnect(private val activity: Activity, private val restored: () -> U
                         else -> {
                             prefs.restorePending = false
                             Drive.schedule(activity)
+                            if (found.notes != null) restored()
                             if (goal == Goal.RESTORE) message("Geri yüklenecek bir şey yok", "Yedekteki bütün desenler zaten bu telefonda.")
                         }
                     }

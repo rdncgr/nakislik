@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">VP3 Görüntüleyici</string>
     <string name="open_design">Nakış desenini görüntüle</string>
+    <string name="open_archive">Arşivdeki desenleri ayıkla</string>
     <string name="add_to_category">Kategoriye ekle</string>
     <string name="copy_usb">USB\'ye kopyala</string>
     <string name="load_error">Dosya okunamadı</string>

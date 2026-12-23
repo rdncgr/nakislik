@@ -32,6 +32,40 @@
             android:indeterminate="true" />
     </FrameLayout>
 
+    <LinearLayout
+        android:id="@+id/player"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="16dp"
+        android:visibility="gone">
+
+        <ImageButton
+            android:id="@+id/play"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Oynat"
+            android:src="@drawable/ic_play" />
+
+        <SeekBar
+            android:id="@+id/seek"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:contentDescription="Dikiş sırası" />
+
+        <TextView
+            android:id="@+id/play_text"
+            android:layout_width="120dp"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -53,12 +87,38 @@
                 android:textColor="?attr/colorOnSurface"
                 android:textSize="15sp" />
 
-            <com.google.android.material.chip.Chip
-                android:id="@+id/hoop"
-                style="@style/Widget.Material3.Chip.Assist"
-                android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/note"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/card"
+                android:padding="12dp"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="14sp"
                 android:visibility="gone" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/design_chips"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/hoop"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/watch"
+                    style="@style/Widget.Material3.Chip.Assist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Dikişi izle"
+                    app:chipIcon="@drawable/ic_play"
+                    app:chipIconTint="?attr/colorPrimary" />
+            </com.google.android.material.chip.ChipGroup>
 
             <LinearLayout
                 android:id="@+id/colors"

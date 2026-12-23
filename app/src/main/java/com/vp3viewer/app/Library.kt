@@ -25,6 +25,8 @@ class Entry(
     @Volatile var note: String? = null
     /** Dosyanın bulunduğu yer, örneğin "İndirilenler" */
     @Volatile var place: String? = null
+    /** İçeriğin MD5'i; favori ve notlar buna bağlıdır. null = henüz hesaplanmadı */
+    @Volatile var md5: String? = null
     val key: String by lazy {
         MessageDigest.getInstance("SHA-1").digest("$uri|$size|$modified".toByteArray())
             .joinToString("") { "%02x".format(it) }
@@ -75,6 +77,12 @@ object Library {
         e.info = i
         try { infoFile(c, e).writeText("${i.w} ${i.h} ${i.stitches} ${i.colors}") } catch (_: IOException) {}
     }
+
+    /** Dosya içeriğinin MD5'i; okunamazsa null. Ad, boyut ve tarih değişmedikçe saklanan değer kullanılır. */
+    fun hash(c: Context, e: Entry): String? = e.md5 ?: try {
+        val f = File(dir(c), e.key + ".md5")
+        (if (f.exists()) f.readText().takeIf { it.length == 32 } else null ?: md5(readBytes(c, e.uri)).also { f.writeText(it) }).also { e.md5 = it }
+    } catch (_: Exception) { null }
 
     /** Dosyayı okuyup özetini saklar; bozuksa null döner. Geçici okuma hataları saklanmaz. */
     private fun open(c: Context, e: Entry): Design? = try {
@@ -145,6 +153,15 @@ object Library {
                 }
             }
             main.post { if (token == indexToken) progress(0) }
+            // Yıldız ve notların listede görünmesi için
+            if (!Drive.notes(app).isEmpty()) {
+                var found = false
+                for (e in entries) {
+                    if (token != indexToken) return@execute
+                    if (!e.isDir && e.md5 == null && Drive.notes(app).get(hash(app, e)) != null) found = true
+                }
+                if (found) main.post { if (token == indexToken) progress(0) }
+            }
             trim(app)
         }
     }

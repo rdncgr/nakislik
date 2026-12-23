@@ -22,11 +22,20 @@ import kotlin.math.min
  */
 class DesignView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     var design: Design? = null
-        set(v) { field = v; fit() }
+        set(v) { field = v; playback = v?.let(::Playback); fit() }
     var fabric = Fabric.WHITE
         set(v) { field = v; invalidate() }
     var hoop: Hoop? = null
         set(v) { field = v; fit() }
+
+    var playback: Playback? = null
+        private set
+    /** Dikişin ilk kaç noktası gösteriliyor; oynatma dışında hepsi */
+    var limit = Int.MAX_VALUE
+        set(v) { field = v; invalidate() }
+    /** Eldeki görüntüde çizilmiş nokta sayısı */
+    private var drawn = 0
+    private var rendering = false
 
     /** Desen birimi → ekran pikseli */
     private val view = Matrix()
@@ -121,6 +130,8 @@ class DesignView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         val s = scale()
         val w = width
         val h = height
+        val to = limit
+        rendering = true
         executor.execute {
             if (id != job) return@execute
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -130,11 +141,13 @@ class DesignView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             val visible = RectF(0f, 0f, w.toFloat(), h.toFloat())
             inv.mapRect(visible)
             c.concat(m)
-            Renderer.draw(c, d, s, visible) { id != job }
+            Renderer.draw(c, d, s, visible, to = to) { id != job }
             post {
                 if (id != job) return@post
                 bitmap = bmp
                 bitmapMatrix.set(m)
+                drawn = to
+                rendering = false
                 invalidate()
             }
         }
@@ -166,11 +179,35 @@ class DesignView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         val d = design ?: return
         drawHoop(c, d)
         val b = bitmap ?: return
+        if (drawn < limit) extend(b, d) else if (drawn > limit && !rendering) render()
         val m = Matrix()
         bitmapMatrix.invert(m)
         m.postConcat(view)
         paint.color = 0xFF000000.toInt()
         c.drawBitmap(b, m, paint)
+        val p = playback
+        if (p != null && limit < p.total) drawNeedle(c, p)
+    }
+
+    /** Oynatırken yalnızca yeni dikişleri eldeki görüntüye ekler. */
+    private fun extend(b: Bitmap, d: Design) {
+        val inv = Matrix()
+        bitmapMatrix.invert(inv)
+        val visible = RectF(0f, 0f, b.width.toFloat(), b.height.toFloat())
+        inv.mapRect(visible)
+        val c = Canvas(b)
+        c.concat(bitmapMatrix)
+        Renderer.draw(c, d, bitmapMatrix.mapRadius(1f), visible, drawn, limit)
+        drawn = limit
+    }
+
+    private fun drawNeedle(c: Canvas, p: Playback) {
+        val (x, y) = p.point(limit)
+        val at = floatArrayOf(x, y)
+        view.mapPoints(at)
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+        ink.color = 0xFFFFFFFF.toInt(); c.drawCircle(at[0], at[1], 6 * dp, ink)
+        ink.color = 0xFF5B4BB5.toInt(); c.drawCircle(at[0], at[1], 4 * dp, ink)
     }
 
     private fun drawHoop(c: Canvas, d: Design) {

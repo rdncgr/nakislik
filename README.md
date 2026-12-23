@@ -13,12 +13,15 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Arama, sıralama, kasnağa göre filtre; kalıcı küçük resim önbelleği
 - Çoklu seçim ve USB belleğe doğrulamalı kopyalama (var olan dosyanın üzerine yazmaz)
 - Ad değiştirme: telefondaki ya da kategorideki desenin adı değişir, uzantısı aynı kalır; Drive'daki kopyanın adı da güncellenir
+- Favori ve not: desenin içeriğine bağlıdır, dosya taşınsa ya da adı değişse de kalır; notlarda da arama yapılır
+- Aynı desenleri bulma: içeriği birebir aynı dosyaları gösterir, fazla kopyaları siler (her desenden en az biri kalır)
+- Dikiş sırasını oynatma ve tahminî dikim süresi (dakikada ortalama 650 dikiş, renk değişimi başına 1,5 dakika)
 - Silme: seçilen desenler ya da klasördeki desenler telefondan silinir (desen olmayan dosyalara dokunmaz)
-- Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz)
+- Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz). WhatsApp'ta arşive dokununca da önerilir
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
 - WhatsApp, e-posta ya da dosya yöneticisinde bir desene dokununca "Birlikte aç" listesinde çıkar
 - Google Drive: kategorilerdeki desenler `VP3 Görüntüleyici/<kategori>` klasörlerine otomatik yüklenir (hemen; kalan olursa günde bir kez yeniden denenir)
-  ve yeni telefonda geri yüklenir (Drive'daki desenleri silmez, üzerine yazmaz; silinenler ve ayarlar `yedek.json`'da). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
+  ve yeni telefonda geri yüklenir (Drive'daki desenleri silmez, üzerine yazmaz; silinenler, ayarlar, favoriler ve notlar `yedek.json`'da). Kurulum: [GOOGLE_DRIVE_KURULUMU.md](GOOGLE_DRIVE_KURULUMU.md)
 
 DST, EXP ve 10o dosyalarında iplik rengi bulunmaz; bu dosyalarda temsilî renkler gösterilir.
 
@@ -44,6 +47,7 @@ Beklenen sonuçlar `py -X utf8 tools/make_fixtures.py` ile pyembroidery'den üre
 - `CategoryStore.kt`, `CategoryDialogs.kt` — kategoriler; `DriveSync.kt` — Drive REST ve yükleme; `Drive.kt` — Google izni, arka plan işi
 - `Device.kt` — cihaz taraması ve depolama izni; `ShareHelper.kt` — paylaşma
 - `FileOps.kt` — dosya kaydetme ve silme; `Extract.kt` — "Aç" ve arşivden ayıklama
+- `Notes.kt` — favori ve notlar; `Duplicates.kt` — aynı desenler; `Playback.kt` — dikiş sırası ve süre tahmini
 - `MainActivity.kt` — Telefon, Kategoriler ve Yedek sekmeleri; `DetailActivity.kt` — büyük önizleme
 
 Format bilgisi ve paletler [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT) projesinden uyarlanmıştır.

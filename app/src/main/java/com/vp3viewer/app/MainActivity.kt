@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_SHARE = 13
         const val MENU_DELETE_FILES = 14
         const val MENU_DELETE_FOLDER = 15
+        const val MENU_DUPLICATES = 16
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
         val SYSTEM_DIRS = setOf("Download", "Documents", "Pictures", "DCIM", "Movies", "Music", "Android")
@@ -69,6 +70,8 @@ class MainActivity : AppCompatActivity() {
     private var category: String? = null
     /** Telefon sekmesinde içine girilen klasörün yolu */
     private var folder: String? = null
+    /** Yalnızca yıldızlı desenler mi gösteriliyor */
+    private var favorites = false
     private var driveText = ""
 
     /** Cihazda bulunan bütün desenler */
@@ -107,6 +110,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         private fun describe(v: View, e: Entry) {
+            val note = Drive.notes(this@MainActivity).get(e.md5)
+            v.findViewById<TextView>(R.id.mark).apply {
+                text = listOfNotNull("★".takeIf { note?.star == true }, "✎".takeIf { !note?.text.isNullOrEmpty() }).joinToString(" ")
+                visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            }
             val hoop = v.findViewById<TextView>(R.id.hoop)
             val place = v.findViewById<TextView>(R.id.place)
             place.text = e.place
@@ -140,6 +148,7 @@ class MainActivity : AppCompatActivity() {
         tab = prefs.tab
         category = savedInstanceState?.getString("category")?.takeIf { it in store.list() }
         folder = savedInstanceState?.getString("folder")
+        favorites = savedInstanceState?.getBoolean("favorites") == true
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         status = findViewById(R.id.status)
@@ -162,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         clear.setOnClickListener { search.setText(""); hideKeyboard() }
         findViewById<Chip>(R.id.chip_all).setOnClickListener { showFolders(false) }
         findViewById<Chip>(R.id.chip_folders).setOnClickListener { showFolders(true) }
+        findViewById<Chip>(R.id.chip_favorites).setOnClickListener { showFavorites(!favorites) }
         findViewById<Chip>(R.id.chip_hoop).setOnClickListener { chooseHoop() }
         findViewById<Chip>(R.id.chip_sort).setOnClickListener { chooseSort() }
         fab.setOnClickListener { if (tab == Tab.PHONE) opener.pick() else if (category == null) newCategory() else pickFiles() }
@@ -182,7 +192,16 @@ class MainActivity : AppCompatActivity() {
             override fun onScroll(v: AbsListView, first: Int, visible: Int, total: Int) { if (first == 0) fab.extend() else fab.shrink() }
         })
 
+        // WhatsApp gibi bir uygulamadan açılan ya da paylaşılan arşiv
+        @Suppress("DEPRECATION")
+        val archive = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            else -> null
+        }?.takeIf { it.scheme == "content" && savedInstanceState == null }
+
         changePlace(false)
+        archive?.let(opener::open)
         if (prefs.driveAccount != null) {
             drive.resume()
             Drive.scheduleDaily(this)
@@ -234,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         if (t == tab) return
         tab = t
         prefs.tab = t
+        favorites = false
         category = null
         folder = null
         changePlace()
@@ -266,8 +286,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateChips() {
         val phone = tab == Tab.PHONE
-        findViewById<Chip>(R.id.chip_all).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = !prefs.folders }
-        findViewById<Chip>(R.id.chip_folders).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = prefs.folders }
+        findViewById<Chip>(R.id.chip_all).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = !prefs.folders && !favorites }
+        findViewById<Chip>(R.id.chip_folders).apply { visibility = if (phone) View.VISIBLE else View.GONE; isChecked = prefs.folders && !favorites }
+        findViewById<Chip>(R.id.chip_favorites).apply { visibility = if (inCategories && category == null) View.GONE else View.VISIBLE; isChecked = favorites }
         findViewById<Chip>(R.id.chip_hoop).apply {
             visibility = if (inCategories && category == null) View.GONE else View.VISIBLE
             isChecked = prefs.filter != null
@@ -277,7 +298,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFolders(on: Boolean) {
-        if (prefs.folders != on || folder != null) { prefs.folders = on; folder = null; changePlace() } else updateChips()
+        if (prefs.folders != on || folder != null || favorites) { prefs.folders = on; folder = null; favorites = false; changePlace() } else updateChips()
+    }
+
+    private fun showFavorites(on: Boolean) {
+        favorites = on
+        if (tab == Tab.PHONE) folder = null
+        changePlace(false)
     }
 
     private fun chooseHoop() {
@@ -302,12 +329,13 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         when {
             category != null || folder != null -> goUp()
+            favorites -> showFavorites(false)
             query.isNotEmpty() -> search.setText("")
             else -> super.onBackPressed()
         }
     }
 
-    private fun goUp() { category = null; folder = null; changePlace() }
+    private fun goUp() { favorites = false; category = null; folder = null; changePlace() }
 
     private fun newCategory() = dialogs.create { category = it; changePlace() }
 
@@ -328,6 +356,7 @@ class MainActivity : AppCompatActivity() {
     private fun folderName(dir: File) = when (dir.name) { "Download" -> "İndirilenler"; "Documents" -> "Belgeler"; else -> dir.name }
 
     private fun phoneView(roots: Map<File, String>): List<Entry> {
+        if (favorites) return device
         folder?.let { f -> return device.filter { File(it.docId).parent == f } }
         if (!prefs.folders) return device
         return device.groupBy { File(it.docId).parentFile!! }.map { (dir, list) ->
@@ -395,7 +424,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { if (prefs.driveAccount == null) drive.connect() else drive.uploadNow() }
         }
         for (id in listOf(R.id.backup_restore, R.id.backup_disconnect)) findViewById<View>(id).visibility = if (account == null) View.GONE else View.VISIBLE
-        text(R.id.backup_note, "Yalnızca kategorilere eklediğiniz desenler yedeklenir. Değişiklikler hemen yüklenir; kalan olursa günde bir kez yeniden denenir. Drive'da \"${DriveSync.ROOT}\" klasöründe dururlar. " +
+        text(R.id.backup_note, "Kategorilere eklediğiniz desenler, favorileriniz ve notlarınız yedeklenir. Değişiklikler hemen yüklenir; kalan olursa günde bir kez yeniden denenir. Drive'da \"${DriveSync.ROOT}\" klasöründe dururlar. " +
             "Uygulama Drive'ınızdaki diğer dosyaları göremez.\n\nKategoriden çıkardığınız desenler Drive'dan silinmez, ama geri yüklenmez.")
     }
 
@@ -481,6 +510,7 @@ class MainActivity : AppCompatActivity() {
         prefs.tab = tab
         category = c
         val nested = dir != null && dir.listFiles().orEmpty().any { it.isDirectory }
+        favorites = false
         folder = if (nested) null else dir?.path
         if (dir != null) prefs.folders = true
         // Seçili sekmeyi dinleyiciyi çağırmadan işaretle
@@ -583,6 +613,7 @@ class MainActivity : AppCompatActivity() {
         val fabrics = menu.addSubMenu(0, 0, 4, "Kumaş rengi")
         for (f in Fabric.entries) fabrics.add(3, MENU_FABRIC + f.ordinal, 0, f.label).isChecked = f == fabric
         fabrics.setGroupCheckable(3, true, true)
+        if (tab == Tab.PHONE && Device.allowed(this)) menu.add(0, MENU_DUPLICATES, 3, "Aynı desenleri bul")
         menu.add(0, MENU_REFRESH, 5, "Yenile")
         return true
     }
@@ -593,6 +624,7 @@ class MainActivity : AppCompatActivity() {
             MENU_DELETE -> category?.let { deleteCategories(listOf(it)) }
             MENU_DELETE_FOLDER -> folder?.let { deleteFolders(listOf(File(it))) }
             MENU_REFRESH -> load()
+            MENU_DUPLICATES -> startActivity(Intent(this, DuplicatesActivity::class.java))
             android.R.id.home -> goUp()
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
                 item.isChecked = true
@@ -614,6 +646,7 @@ class MainActivity : AppCompatActivity() {
         opener.save(outState)
         outState.putString("category", category)
         outState.putString("folder", folder)
+        outState.putBoolean("favorites", favorites)
     }
 
     @Deprecated("Deprecated in Java")
@@ -684,8 +717,11 @@ class MainActivity : AppCompatActivity() {
             Sort.SIZE -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.let { maxOf(it.w, it.h) } ?: Float.MAX_VALUE }.then(byName)
             Sort.STITCHES -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.stitches ?: Int.MAX_VALUE }.then(byName)
         }
+        val notes = Drive.notes(this)
         val items = all.filter { e ->
-            (query.isEmpty() || plain(e.name).contains(plain(query)) ||
+            (!favorites || notes.get(e.md5)?.star == true) &&
+                (query.isEmpty() || plain(e.name).contains(plain(query)) ||
+                notes.get(e.md5)?.let { plain(it.text).contains(plain(query)) } == true ||
                 e.isDir && e.place?.let { plain(it).contains(plain(query)) } == true) &&
                 (hoop == null || e.isDir || e.info?.let { it.ok && hoop.fit(it.w, it.h) != Hoop.Fit.NO } == true)
         }
@@ -701,7 +737,7 @@ class MainActivity : AppCompatActivity() {
         val total = all.count { !it.isDir }
         val scanning = progress.visibility == View.VISIBLE
         val denied = tab == Tab.PHONE && !Device.allowed(this)
-        val inFolders = tab == Tab.PHONE && prefs.folders && folder == null
+        val inFolders = tab == Tab.PHONE && prefs.folders && folder == null && !favorites
         for (id in listOf(R.id.search_bar, R.id.chips)) findViewById<View>(id).visibility = if (denied) View.GONE else View.VISIBLE
         status.text = if (denied) "" else buildString {
             if (inCategories && category == null) append("${all.size} kategori")
@@ -722,6 +758,8 @@ class MainActivity : AppCompatActivity() {
             all.isEmpty() && inCategories -> showEmpty("Bu kategoride desen yok.")
             all.isEmpty() -> showEmpty("Bu telefonda nakış deseni bulunamadı.\n\nVP3, PES, DST, JEF, HUS, EXP ve makinenizin açtığı diğer dosyalar " +
                 "indirildiğinde burada görünür.", "Yeniden ara") { load() }
+            shown.isEmpty() && favorites && query.isEmpty() && prefs.filter == null ->
+                showEmpty("Burada favori desen yok.\n\nBir deseni açıp sağ üstteki yıldıza dokunun.")
             shown.isEmpty() && indexing == 0 -> showEmpty("Aramaya ya da filtreye uyan desen yok.")
             else -> empty.visibility = View.GONE
         }

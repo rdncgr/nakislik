@@ -14,6 +14,7 @@ import me.zhanghai.android.libarchive.ArchiveException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import kotlin.concurrent.thread
@@ -25,6 +26,14 @@ object Archives {
     fun isArchive(head: ByteArray): Boolean {
         fun starts(vararg b: Int) = head.size >= b.size && b.indices.all { head[it] == b[it].toByte() }
         return starts(0x50, 0x4B, 3, 4) || starts(0x50, 0x4B, 5, 6) || starts(0x52, 0x61, 0x72, 0x21, 0x1A, 7) || starts(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)
+    }
+
+    /** Dosyanın ilk baytları */
+    fun head(s: InputStream): ByteArray {
+        val b = ByteArray(8)
+        var n = 0
+        while (n < 8) { val r = s.read(b, n, 8 - n); if (r < 0) break; n += r }
+        return b.copyOf(n)
     }
 
     /** @param paths bulunan desenler; @param skipped desen olmayan dosya sayısı */
@@ -134,7 +143,7 @@ class OpenHelper(private val activity: Activity, private val dialogs: CategoryDi
         return true
     }
 
-    private fun open(uri: Uri) {
+    fun open(uri: Uri) {
         val wait = wait("Açılıyor…")
         thread {
             var listing: Archives.Listing? = null
@@ -145,7 +154,7 @@ class OpenHelper(private val activity: Activity, private val dialogs: CategoryDi
                 val input = activity.contentResolver.openInputStream(uri)?.buffered() ?: throw IOException("Dosya açılamadı.")
                 input.use { s ->
                     s.mark(16)
-                    val head = ByteArray(8).let { b -> var n = 0; while (n < 8) { val r = s.read(b, n, 8 - n); if (r < 0) break; n += r }; b.copyOf(n) }
+                    val head = Archives.head(s)
                     s.reset()
                     if (Archives.isArchive(head)) {
                         title = name.substringBeforeLast('.').replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1f]"), "_").trim(' ', '.').take(60).ifEmpty { "Arşiv" }
