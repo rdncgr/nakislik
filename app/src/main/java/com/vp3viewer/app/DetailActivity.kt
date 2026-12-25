@@ -304,7 +304,7 @@ class DetailActivity : AppCompatActivity() {
         val c = category
         MaterialAlertDialogBuilder(this)
             .setMessage(if (c == null) "\"$name\" telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz." +
-                " Kategorilere eklediğiniz kopyalar durur." else "\"$name\" \"$c\" kategorisinden çıkarılsın mı?")
+                " Kategorilere eklediğiniz kopyalar durur." else "\"$name\" \"${c.leaf}\" kategorisinden çıkarılsın mı?")
             .setPositiveButton(if (c == null) "Sil" else "Çıkar") { _, _ ->
                 val ok = if (c == null) File(uri.path!!).delete() else {
                     val store = Drive.store(this)

@@ -29,8 +29,19 @@ class DriveState(private val file: File) {
     fun folder(category: String): Pair<String, String>? = synchronized(lock) {
         obj("folders").optJSONObject(category)?.let { it.getString("id") to it.getString("name") }
     }
-    fun setFolder(category: String, id: String) = synchronized(lock) {
-        obj("folders").put(category, JSONObject().put("id", id).put("name", category)); save()
+    /** @param parent Drive'daki üst klasörün kimliği */
+    fun setFolder(category: String, id: String, parent: String) = synchronized(lock) {
+        obj("folders").put(category, JSONObject().put("id", id).put("name", category.leaf).put("parent", parent)); save()
+    }
+    /** Klasörün Drive'da en son konduğu yer. 3.5'ten önce bütün kategoriler ana klasördeydi. */
+    fun folderParent(category: String): String? = synchronized(lock) {
+        obj("folders").optJSONObject(category)?.optString("parent")?.ifEmpty { null } ?: rootId
+    }
+    /** Drive'da oluşturulacak, adı ya da yeri değişecek klasör mü */
+    fun isStale(category: String): Boolean {
+        val f = folder(category) ?: return true
+        val parent = category.parentPath
+        return f.second != category.leaf || folderParent(category) != if (parent == null) rootId else folder(parent)?.first
     }
 
     fun isUploaded(category: String, f: File) = synchronized(lock) {
@@ -43,8 +54,12 @@ class DriveState(private val file: File) {
     }
     fun forgetFiles(category: String) = synchronized(lock) { obj("files").remove(category); save() }
 
+    /** Alt kategorilerin kayıtları da taşınır. */
     fun renameCategory(from: String, to: String) = synchronized(lock) {
-        for (k in listOf("folders", "files")) obj(k).let { o -> o.remove(from)?.let { o.put(to, it) } }
+        for (k in listOf("folders", "files")) obj(k).let { o ->
+            for (key in o.keys().asSequence().filter { it == from || it.startsWith("$from/") }.toList())
+                o.put(to + key.removePrefix(from), o.remove(key))
+        }
         save()
     }
 
@@ -58,11 +73,14 @@ class DriveState(private val file: File) {
         obj("files").optJSONObject(category)?.remove(name)
         save()
     }
-    /** Kategori silinmeden önce çağrılır. */
+    /** Kategori, alt kategorileriyle birlikte silinmeden önce çağrılır. */
     fun removedCategory(store: CategoryStore, category: String) = synchronized(lock) {
-        for (f in store.designs(category)) removed(store, category, f.name)
-        folder(category)?.let { (id, _) -> obj("changes").put(id, true) }
-        obj("folders").remove(category); obj("files").remove(category); save()
+        for (c in store.subtree(category)) {
+            for (f in store.designs(c)) removed(store, c, f.name)
+            folder(c)?.let { (id, _) -> obj("changes").put(id, true) }
+            obj("folders").remove(c); obj("files").remove(c)
+        }
+        save()
     }
     /** Desenin adı telefonda değiştikten sonra çağrılır; Drive'daki kopyanın adı sonraki yüklemede değişir. */
     fun renamed(category: String, from: String, to: File) = synchronized(lock) {
@@ -152,6 +170,11 @@ class DriveApi(private val token: String, private val base: String = "https://ww
         return JSONObject(call("POST", "/drive/v3/files?fields=id", meta.toString().toByteArray(), "application/json; charset=UTF-8")).getString("id")
     }
 
+    fun move(id: String, from: String?, to: String) {
+        call("PATCH", "/drive/v3/files/$id?fields=id&addParents=$to" + if (from == null) "" else "&removeParents=$from",
+            "{}".toByteArray(), "application/json; charset=UTF-8")
+    }
+
     fun rename(id: String, name: String) {
         call("PATCH", "/drive/v3/files/$id?fields=id", JSONObject().put("name", name).toString().toByteArray(), "application/json; charset=UTF-8")
     }
@@ -218,7 +241,7 @@ class DriveApi(private val token: String, private val base: String = "https://ww
 fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
 
 /**
- * Yüklenmemiş desenleri "VP3 Görüntüleyici / kategori" klasörlerine yükler.
+ * Yüklenmemiş desenleri "VP3 Görüntüleyici / kategori / alt kategori" klasörlerine yükler.
  * Drive'daki hiçbir deseni silmez ya da üzerine yazmaz; silinenleri ve ayarları [BACKUP] dosyasına işler.
  * @param settings yedeklenecek ayarlar; geri yükleme kararı verilmediyse null (eski yedeğin üzerine yazılmasın)
  */
@@ -234,7 +257,7 @@ class DriveSync(
     /** @return yüklenen dosya sayısı */
     fun run(stopped: () -> Boolean = { false }, progress: () -> Unit = {}): Int {
         val work = store.list().filter { c ->
-            state.pending(store, c).isNotEmpty() || state.folder(c).let { it == null || it.second != c }
+            state.pending(store, c).isNotEmpty() || state.isStale(c)
         }
         if (work.isEmpty() && !backupNeeded() && state.renames().isEmpty()) return 0
         val root = rootFolder()
@@ -313,27 +336,36 @@ class DriveSync(
         return (api.findRoot() ?: api.createFolder(ROOT, null)).also { state.rootId = it }
     }
 
-    private fun categoryFolder(category: String, root: String): String {
+    private val checked = HashMap<String, String>()
+
+    private fun categoryFolder(category: String, root: String): String = checked[category] ?: findFolder(category,
+        category.parentPath?.let { categoryFolder(it, root) } ?: root).also { checked[category] = it }
+
+    private fun findFolder(category: String, parent: String): String {
         val known = state.folder(category)
         if (known != null) {
             val name = api.folderName(known.first)
             if (name != null) {
-                // Yalnızca uygulamada değişen adı taşı; Drive'da elle verilen ada dokunma
-                if (known.second != category) { api.rename(known.first, category); state.setFolder(category, known.first) }
+                // Yalnızca uygulamada değişeni taşı; Drive'da elle verilen ada ve yere dokunma
+                val at = state.folderParent(category)
+                if (known.second != category.leaf) api.rename(known.first, category.leaf)
+                if (at != parent) api.move(known.first, at, parent)
+                state.setFolder(category, known.first, parent)
                 return known.first
             }
             state.forgetFiles(category) // klasör Drive'dan silinmiş: baştan yükle
         }
-        val id = api.children(root).firstOrNull { it.isFolder && it.name == category }?.id
+        val id = api.children(parent).firstOrNull { it.isFolder && it.name == category.leaf }?.id
         if (id != null) state.mark(id, false) // aynı adlı kategori daha önce silinmiş olabilir
-        return (id ?: api.createFolder(category, root)).also { state.setFolder(category, it) }
+        return (id ?: api.createFolder(category.leaf, parent)).also { state.setFolder(category, it, parent) }
     }
 }
 
 /** Drive'daki yedekten telefonda eksik olanları indirir. Telefondaki hiçbir şeyi silmez. */
 class DriveRestore(private val store: CategoryStore, private val state: DriveState, private val api: DriveApi) {
 
-    class Folder(val id: String, val name: String, val isNew: Boolean, val missing: List<DriveApi.Item>)
+    /** @param name kategorinin yolu  @param above üst klasör; ana kategorilerde null */
+    class Folder(val id: String, val name: String, val isNew: Boolean, val missing: List<DriveApi.Item>, val parent: String, val above: Folder?)
     class Found(val folders: List<Folder>, val settings: JSONObject?, val notes: JSONObject? = null) {
         val categories get() = folders.count { it.isNew || it.missing.isNotEmpty() }
         val designs get() = folders.sumOf { it.missing.size }
@@ -349,21 +381,32 @@ class DriveRestore(private val store: CategoryStore, private val state: DriveSta
         val deleted = (backup?.optJSONObject("silinen")?.keys()?.asSequence()?.toHashSet() ?: HashSet())
         for ((k, v) in state.changes()) if (v) deleted.add(k) else deleted.remove(k)
         val local = store.list()
-        val folders = items.filter { it.isFolder && it.id !in deleted }.map { f ->
-            val here = local.firstOrNull { state.folder(it)?.first == f.id } ?: local.firstOrNull { it.equals(clean(f.name), true) }
-            val have = here?.let { c -> store.designs(c).mapTo(HashSet()) { md5(it.readBytes()) } } ?: HashSet()
-            Folder(f.id, here ?: clean(f.name), here == null, api.children(f.id)
-                .filter { !it.isFolder && Formats.isEmbroidery(it.name) && "${f.id}/${it.md5}" !in deleted && have.add(it.md5) })
+        val folders = ArrayList<Folder>()
+        fun visit(items: List<DriveApi.Item>, parent: String, above: Folder?) {
+            for (f in items) if (f.isFolder && f.id !in deleted) {
+                val path = above?.name.child(clean(f.name))
+                val here = local.firstOrNull { state.folder(it)?.first == f.id } ?: local.firstOrNull { it.equals(path, true) }
+                val have = here?.let { c -> store.designs(c).mapTo(HashSet()) { md5(it.readBytes()) } } ?: HashSet()
+                val inside = api.children(f.id)
+                val folder = Folder(f.id, here ?: path, here == null, inside
+                    .filter { !it.isFolder && Formats.isEmbroidery(it.name) && "${f.id}/${it.md5}" !in deleted && have.add(it.md5) }, parent, above)
+                folders.add(folder)
+                visit(inside, f.id, folder)
+            }
         }
+        visit(items, root, null)
         return Found(folders, backup?.optJSONObject("ayarlar"), backup?.optJSONObject("notlar"))
     }
 
     fun run(found: Found, progress: (done: Int) -> Unit = {}) {
         var done = 0
+        val placed = HashMap<Folder, String>()
         for (f in found.folders) {
             // Drive'da yalnızca büyük/küçük harfi farklı iki klasör olabilir
-            val category = store.list().firstOrNull { it.equals(f.name, true) } ?: f.name.also { store.create(it) }
-            if (state.folder(category) == null) state.setFolder(category, f.id)
+            val path = if (f.isNew) f.above?.let(placed::getValue).child(f.name.leaf) else f.name
+            val category = store.list().firstOrNull { it.equals(path, true) } ?: path.also { store.create(it) }
+            placed[f] = category
+            if (state.folder(category) == null) state.setFolder(category, f.id, f.parent)
             for (item in f.missing) {
                 val bytes = api.download(item.id)
                 if (md5(bytes) != item.md5) throw DriveException("\"${item.name}\" eksik indi.", 0, true)

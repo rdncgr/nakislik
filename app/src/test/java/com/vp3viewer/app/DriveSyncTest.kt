@@ -15,7 +15,7 @@ import java.nio.file.Files
 
 /** Yükleme mantığını bellekte çalışan sahte bir Drive sunucusuyla dener. */
 class DriveSyncTest {
-    private class Node(val id: String, var name: String, val parent: String?, var data: ByteArray?, var trashed: Boolean = false)
+    private class Node(val id: String, var name: String, var parent: String?, var data: ByteArray?, var trashed: Boolean = false)
 
     private val nodes = LinkedHashMap<String, Node>()
     private var uploads = 0
@@ -99,7 +99,10 @@ class DriveSyncTest {
         val n = nodes[path.substringAfterLast('/')] ?: return 404 to "{}"
         if (path.startsWith("/upload/")) { n.data = body; return 200 to "{}" }
         if (q["alt"] == "media") return 200 to String(if (corrupt) byteArrayOf(9) else n.data!!, Charsets.ISO_8859_1)
-        if (h["x-http-method-override"] == "PATCH") n.name = JSONObject(String(body, Charsets.UTF_8)).getString("name")
+        if (h["x-http-method-override"] == "PATCH") {
+            JSONObject(String(body, Charsets.UTF_8)).optString("name").ifEmpty { null }?.let { n.name = it }
+            q["addParents"]?.let { assertEquals(n.parent, q["removeParents"]); assertTrue(it in nodes); n.parent = it }
+        }
         return 200 to JSONObject().put("id", n.id).put("name", n.name).put("trashed", n.trashed).toString()
     }
 
@@ -292,11 +295,59 @@ class DriveSyncTest {
         assertEquals(0, nodes.size)
     }
 
+    private fun path(n: Node): String = generateSequence(n) { nodes[it.parent] }.toList().dropLast(1).reversed().joinToString("/") { it.name }
+    private fun paths() = nodes.values.filter { it.data != null && it.name != DriveSync.BACKUP }.map(::path).sorted()
+    private fun move(from: String, to: String) { store.rename(from, to); state.renameCategory(from, to) }
+
+    @Test fun subcategoriesKeepTheirTreeInDriveAndOnNewPhone() {
+        store.create("Bebek"); store.create("Bebek/Çiçek"); store.create("Bebek/Çiçek/Boş"); store.create("Çiçek")
+        store.add("Bebek/Çiçek", "gül.vp3", byteArrayOf(1)); store.add("Çiçek", "lale.vp3", byteArrayOf(2)); store.add("Bebek", "ay.vp3", byteArrayOf(3))
+        assertEquals(3, sync()); assertEquals(0, sync())
+        assertEquals(listOf("Bebek/ay.vp3", "Bebek/Çiçek/gül.vp3", "Çiçek/lale.vp3"), paths())
+        newPhone(); val found = restore()
+        assertEquals(4, found.categories)
+        assertEquals(setOf("Bebek", "Bebek/Çiçek", "Bebek/Çiçek/Boş", "Çiçek"), store.list().toSet())
+        assertEquals(listOf("Bebek/ay.vp3", "Bebek/Çiçek/gül.vp3", "Çiçek/lale.vp3"), local())
+        assertEquals(0, sync()); assertEquals(3, uploads); assertTrue(restore().isEmpty)
+    }
+
+    @Test fun renamingAndMovingParentsTakesChildrenAlong() {
+        store.create("A"); store.create("A/B"); store.create("AB"); store.create("C"); store.add("A/B", "x.vp3", byteArrayOf(1)); store.add("AB", "y.vp3", byteArrayOf(2)); sync()
+        move("A", "Yeni"); assertEquals(0, sync())
+        assertEquals(listOf("AB/y.vp3", "Yeni/B/x.vp3"), paths())
+        move("Yeni", "C/Yeni"); assertEquals(0, sync())
+        assertEquals(listOf("AB/y.vp3", "C/Yeni/B/x.vp3"), paths())
+        move("C/Yeni/B", "Üst"); assertEquals(0, sync()); assertEquals(2, uploads)
+        assertEquals(listOf("AB/y.vp3", "Üst/x.vp3"), paths())
+        newPhone(); restore(); assertEquals(listOf("AB/y.vp3", "Üst/x.vp3"), local())
+        try { store.create("C/D"); store.rename("C", "C/D/C"); fail() } catch (_: java.io.IOException) {}
+        store.create("Üst/AB"); try { store.rename("AB", "Üst/AB"); fail() } catch (_: java.io.IOException) {}
+    }
+
+    @Test fun deletedParentTakesSubtreeAndNewSiblingSurvives() {
+        store.create("A"); store.create("A/B"); store.create("A/C"); store.add("A/B", "x.vp3", byteArrayOf(1)); store.add("A/C", "y.vp3", byteArrayOf(2)); sync()
+        state.removedCategory(store, "A/B"); store.delete("A/B"); sync()
+        newPhone(); restore(); assertEquals(setOf("A", "A/C"), store.list().toSet()); assertEquals(listOf("A/C/y.vp3"), local())
+        state.removedCategory(store, "A"); store.delete("A"); sync()
+        store.create("A"); store.add("A", "z.vp3", byteArrayOf(5)); sync()
+        newPhone(); restore(); assertEquals(listOf("A/z.vp3"), local()); assertEquals(3, paths().size)
+    }
+
+    /** 3.4'ün kaydında klasörün yeri yazmaz: ana klasörde sayılır, yeniden yüklenmez. */
+    @Test fun oldStateFileKeepsWorking() {
+        store.create("A"); store.create("B"); store.add("A", "x.vp3", byteArrayOf(1)); sync()
+        val f = File(dir, "drive.json"); val j = JSONObject(f.readText())
+        for (k in j.getJSONObject("folders").keys()) j.getJSONObject("folders").getJSONObject(k).remove("parent")
+        f.writeText(j.toString()); state = DriveState(f)
+        assertFalse(state.isStale("A")); assertEquals(0, sync())
+        move("A", "B/A"); sync(); assertEquals(listOf("B/A/x.vp3"), paths()); assertEquals(1, uploads)
+    }
+
     @Test fun categoryRules() {
         store.create("Bebek")
         assertNotNull(store.problemWith("bebek")); assertNotNull(store.problemWith("a/b"))
         assertNotNull(store.problemWith("..")); assertNotNull(store.problemWith("  "))
-        assertNull(store.problemWith("bebek", "Bebek"))
+        assertNull(store.problemWith("bebek", "Bebek")); assertNull(store.problemWith("Bebek", null, "Bebek"))
         assertEquals(CategoryStore.Added.NEW, store.add("Bebek", "a.vp3", byteArrayOf(1)))
         assertEquals(CategoryStore.Added.ALREADY_THERE, store.add("Bebek", "b.vp3", byteArrayOf(1)))
         store.add("Bebek", "A.vp3", byteArrayOf(3))

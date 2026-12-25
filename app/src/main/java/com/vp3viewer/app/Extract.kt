@@ -216,7 +216,7 @@ class OpenHelper(private val activity: Activity, private val dialogs: CategoryDi
                 dialog.dismiss()
                 if (added + same > 0) done(dir, category)
                 message(buildString {
-                    append("$added desen \"${dir?.name ?: category}\" ${if (dir != null) "klasörüne" else "kategorisine"} ayıklandı.")
+                    append("$added desen \"${dir?.name ?: category?.leaf}\" ${if (dir != null) "klasörüne" else "kategorisine"} ayıklandı.")
                     if (same > 0) append(" $same desen zaten vardı.")
                     if (failed.isNotEmpty()) append("\n\nAyıklanamayanlar:\n" + failed.joinToString("\n"))
                     error?.let { append("\n\n$it") }

@@ -18,8 +18,9 @@ import kotlin.concurrent.thread
 class CategoryDialogs(private val activity: Activity) {
     private val store get() = Drive.store(activity)
 
-    fun askName(title: String, current: String?, done: (String) -> Unit) =
-        ask(title, current, "Örneğin: Çiçekler", "", { store.problemWith(it, current) }, done)
+    /** @param parent kategorinin içinde duracağı üst kategori */
+    fun askName(title: String, current: String?, parent: String?, done: (String) -> Unit) =
+        ask(title, current, "Örneğin: Çiçekler", "", { store.problemWith(it, current, parent) }, done)
 
     /** Desenin adını sorup değiştirir; uzantı aynı kalır. @param category desen bir kategorideyse kategorinin adı */
     fun renameDesign(file: File, category: String?, done: (File) -> Unit) {
@@ -58,7 +59,18 @@ class CategoryDialogs(private val activity: Activity) {
         }
     }
 
-    fun create(done: (String) -> Unit) = askName("Yeni kategori", null) { store.create(it); done(it) }
+    /** [parent] null ise ana kategori oluşturur. [done] yeni kategorinin yolunu alır. */
+    fun create(parent: String? = null, done: (String) -> Unit) =
+        askName(if (parent == null) "Yeni kategori" else "\"${parent.leaf}\" içinde yeni klasör", null, parent) {
+            val path = parent.child(it)
+            store.create(path); done(path)
+        }
+
+    /** Kategorileri ağaç sırasıyla verir: her kategori üst kategorisinin hemen altında. */
+    private fun tree(parent: String? = null): List<String> {
+        val collator = Collator.getInstance(Locale("tr"))
+        return store.children(parent).sortedWith { a, b -> collator.compare(a.leaf, b.leaf) }.flatMap { listOf(it) + tree(it) }
+    }
 
     /** Kategori seçtirir (ya da yeni oluşturur) ve desenleri ekler. */
     fun choose(files: List<Pair<Uri, String>>, done: () -> Unit) {
@@ -67,11 +79,29 @@ class CategoryDialogs(private val activity: Activity) {
 
     /** Var olan ya da yeni bir kategori seçtirir. */
     fun pick(done: (String) -> Unit) {
-        val names = store.list().sortedWith(Collator.getInstance(Locale("tr")))
-        if (names.isEmpty()) { create(done); return }
+        val names = tree()
+        if (names.isEmpty()) { create(null, done); return }
         MaterialAlertDialogBuilder(activity).setTitle("Hangi kategoriye?")
-            .setItems((names + "+ Yeni kategori…").toTypedArray()) { _, i ->
-                if (i < names.size) done(names[i]) else create(done)
+            .setItems((names.map { it.shownPath } + "+ Yeni kategori…").toTypedArray()) { _, i ->
+                if (i < names.size) done(names[i]) else create(null, done)
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Kategorileri başka bir kategorinin içine ya da en üste taşır. */
+    fun move(categories: List<String>, done: () -> Unit) {
+        val targets = listOf<String?>(null) + tree().filter { t -> categories.none { t == it || t.startsWith("$it/") } }
+        MaterialAlertDialogBuilder(activity).setTitle("Nereye taşınsın?")
+            .setItems(targets.map { it?.shownPath ?: "Ana kategoriler (en üst)" }.toTypedArray()) { _, i ->
+                val failed = categories.mapNotNull { from ->
+                    val to = targets[i].child(from.leaf)
+                    if (from == to) null else try {
+                        store.rename(from, to); Drive.state(activity).renameCategory(from, to); null
+                    } catch (e: Exception) { "${from.leaf}: ${e.message}" }
+                }
+                Drive.schedule(activity)
+                if (failed.isNotEmpty()) MaterialAlertDialogBuilder(activity)
+                    .setMessage("Taşınamayanlar:\n" + failed.joinToString("\n")).setPositiveButton("Tamam", null).show()
+                done()
             }.setNegativeButton("Vazgeç", null).show()
     }
 
@@ -97,7 +127,7 @@ class CategoryDialogs(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 dialog.dismiss()
-                val text = "\"$category\" kategorisine $added desen eklendi." +
+                val text = "\"${category.leaf}\" kategorisine $added desen eklendi." +
                     if (same > 0) " $same desen zaten vardı." else ""
                 if (failed.isEmpty()) Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
                 else MaterialAlertDialogBuilder(activity).setMessage(text + "\n\nEklenemeyenler:\n" + failed.joinToString("\n"))

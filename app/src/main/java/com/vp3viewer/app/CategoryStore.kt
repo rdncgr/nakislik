@@ -3,13 +3,32 @@ package com.vp3viewer.app
 import java.io.File
 import java.io.IOException
 
-/** Kategoriler: [root] altında her kategori için bir klasör, içinde desenlerin kopyaları. */
+/** Kategori yolunun son parçası: "Bebek/Çiçekler" → "Çiçekler" */
+val String.leaf get() = substringAfterLast('/')
+/** Üst kategorinin yolu; ana kategorilerde null */
+val String.parentPath: String? get() = substringBeforeLast('/', "").ifEmpty { null }
+/** Kullanıcıya gösterilen yol: "Bebek › Çiçekler" */
+val String.shownPath get() = replace("/", " › ")
+fun String?.child(name: String) = if (this == null) name else "$this/$name"
+
+/**
+ * Kategoriler: [root] altında her kategori için bir klasör, içinde desenlerin kopyaları ve alt kategoriler.
+ * Kategori her yerde yoluyla anılır: "Bebek/Çiçekler".
+ */
 class CategoryStore(private val root: File) {
 
     enum class Added { NEW, ALREADY_THERE }
 
-    fun list(): List<String> =
-        root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.map { it.name }.orEmpty()
+    /** Bütün kategoriler; üst kategori alt kategorilerinden önce gelir. */
+    fun list(): List<String> = children(null).flatMap(::subtree)
+
+    /** Kategorinin kendisi ve altındaki bütün kategoriler */
+    fun subtree(category: String): List<String> = listOf(category) + children(category).flatMap(::subtree)
+
+    /** Doğrudan alt kategoriler; [parent] null ise ana kategoriler */
+    fun children(parent: String?): List<String> =
+        (if (parent == null) root else dir(parent)).listFiles { f -> f.isDirectory && !f.name.startsWith(".") }
+            ?.map { parent.child(it.name) }.orEmpty()
 
     fun designs(category: String): List<File> =
         dir(category).listFiles { f -> f.isFile && !f.name.startsWith(".") }?.toList().orEmpty()
@@ -19,22 +38,25 @@ class CategoryStore(private val root: File) {
     private fun dir(category: String) = File(root, category)
 
     /** Yeni ad geçersizse kullanıcıya gösterilecek nedeni döner. */
-    fun problemWith(name: String, current: String? = null): String? = when {
+    fun problemWith(name: String, current: String? = null, parent: String? = null): String? = when {
         name.isBlank() -> "Kategori adı boş olamaz."
         name.length > 60 -> "Kategori adı en fazla 60 karakter olabilir."
         name.startsWith(".") || name.any { it in "/\\:*?\"<>|" || it < ' ' } ->
             "Kategori adı nokta ile başlayamaz ve / \\ : * ? \" < > | içeremez."
-        list().any { it != current && it.equals(name, ignoreCase = true) } -> "Bu adda bir kategori zaten var."
+        children(parent).any { it.leaf != current && it.leaf.equals(name, ignoreCase = true) } -> "Burada bu adda bir kategori zaten var."
         else -> null
     }
 
-    fun create(name: String) {
-        problemWith(name)?.let { throw IOException(it) }
-        if (!dir(name).mkdirs()) throw IOException("Kategori oluşturulamadı")
+    fun create(path: String) {
+        problemWith(path.leaf, null, path.parentPath)?.let { throw IOException(it) }
+        path.parentPath?.let { if (!dir(it).isDirectory) throw IOException("Üst kategori bulunamadı") }
+        if (!dir(path).mkdirs()) throw IOException("Kategori oluşturulamadı")
     }
 
+    /** Adını ya da yerini değiştirir; alt kategoriler birlikte gider. */
     fun rename(from: String, to: String) {
-        problemWith(to, from)?.let { throw IOException(it) }
+        problemWith(to.leaf, from.leaf.takeIf { from.parentPath == to.parentPath }, to.parentPath)?.let { throw IOException(it) }
+        if (to.startsWith("$from/")) throw IOException("Kategori kendi içine taşınamaz.")
         if (from != to && !dir(from).renameTo(dir(to))) throw IOException("Ad değiştirilemedi")
     }
 
