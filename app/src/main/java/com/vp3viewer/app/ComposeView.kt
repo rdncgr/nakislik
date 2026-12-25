@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 
 /**
  * Kasnak ve üstündeki katmanlar. Seçili katman parmakla taşınır; köşesindeki tutamakla ya da iki parmakla
- * döndürülür, yazıysa boyu da değişir. Boş yer sürüklenince görünüm kayar, iki parmakla yakınlaşır, çift dokununca
+ * döndürülür ve boyutlandırılır. Boş yer sürüklenince görünüm kayar, iki parmakla yakınlaşır, çift dokununca
  * eski yerine döner.
  */
 class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
@@ -37,7 +37,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         }
     var selected = -1
         set(v) { field = v; invalidate() }
-    /** Katmanın dikişleri ve hangi boyda hazırlandıkları (asıl desende boy 0'dır) */
+    /** Katmanın dikişleri ve hangi boyda hazırlandıkları (desende 100) */
     var stitches: (Layer) -> Pair<Design, Float>? = { null }
     var onSelect: (Int) -> Unit = {}
     /** Parmak sürerken sürekli çağrılır; [Boolean] hareket bitti mi */
@@ -95,7 +95,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
             if (!l.visible) continue
             val (d, size) = stitches(l) ?: continue
             val old = drawn[l.id]
-            if (old != null && old.design === d && old.rgb == l.rgb && old.angle == l.angle && old.scale == s) continue
+            if (old != null && old.design === d && old.rgb == l.rgb && old.angle == l.angle && old.scale == s && (l.text != null || old.size == l.size)) continue
             executor.execute {
                 if (id != job) return@execute
                 val placed = Composer.place(d, l.copy(x = 0f, y = 0f))
@@ -109,7 +109,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
                 canvas.translate(margin - placed.minX, margin - placed.minY)
                 Renderer.draw(canvas, placed, k) { id != job }
                 if (id != job) return@execute
-                val done = Drawn(d, l.rgb, l.angle, s, size, bmp, placed.minX - margin, placed.minY - margin)
+                val done = Drawn(d, l.rgb, l.angle, s, if (l.text == null) l.size else size, bmp, placed.minX - margin, placed.minY - margin)
                 val zoom = 1 / k
                 post { drawn[l.id] = done; zooms[l.id] = zoom; invalidate() }
             }
@@ -129,7 +129,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
             val m = Matrix()
             m.setScale(zooms[l.id]!!, zooms[l.id]!!)
             m.postTranslate(b.left, b.top)
-            val grow = if (b.size > 0) l.size / b.size else 1f
+            val grow = l.size / b.size
             m.postScale(grow, grow)
             m.postRotate(l.angle - b.angle)
             m.postTranslate(l.x * 10, l.y * 10)
@@ -164,7 +164,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     /** Katmanın dönmemiş yarı genişliği ve yüksekliği (desen birimi) */
     private fun half(l: Layer): Pair<Float, Float>? {
         val (d, size) = stitches(l) ?: return null
-        val grow = if (size > 0) l.size / size else 1f
+        val grow = l.size / size
         return (d.maxX - d.minX) / 2 * grow to (d.maxY - d.minY) / 2 * grow
     }
 
@@ -183,14 +183,14 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         val (w, h) = half(l) ?: return null
         val r = RectF(-w, -h, w, h)
         if (!moving && l.angle.mod(90f) != 0f) stitches(l)?.let { (d, _) ->
-            val p = exact[l.id]?.takeIf { it.first === d && it.second == l.angle } ?: Composer.place(d, l.copy(x = 0f, y = 0f))
-                .let { Triple(d, l.angle, RectF(it.minX, it.minY, it.maxX, it.maxY)) }.also { exact[l.id] = it }
+            val p = exact[l.id]?.takeIf { it.first === d && it.second == l.angle to l.size } ?: Composer.place(d, l.copy(x = 0f, y = 0f))
+                .let { Triple(d, l.angle to l.size, RectF(it.minX, it.minY, it.maxX, it.maxY)) }.also { exact[l.id] = it }
             return RectF(p.third).apply { offset(l.x * 10, l.y * 10) }
         }
         Matrix().apply { setRotate(l.angle); postTranslate(l.x * 10, l.y * 10) }.mapRect(r)
         return r
     }
-    private val exact = HashMap<Int, Triple<Design, Float, RectF>>()
+    private val exact = HashMap<Int, Triple<Design, Pair<Float, Float>, RectF>>()
 
     private fun drawFrame(c: Canvas, l: Layer) {
         val p = corners(l) ?: return
@@ -235,10 +235,11 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         return abs(p[0]) <= w + gap && abs(p[1]) <= h + gap
     }
 
-    /** Dokunulan en üstteki katman; seçili olan önceliklidir, asıl desen yazılardan sonra gelir. */
+    /** Dokunulan katman: yazılar desenlerden, küçük desen büyükten önce gelir. */
     private fun at(x: Float, y: Float): Layer? {
-        val visible = composition?.layers.orEmpty().filter { it.visible && inside(it, x, y) }
-        return visible.firstOrNull { it.id == selected && it.text != null } ?: visible.lastOrNull { it.text != null } ?: visible.lastOrNull()
+        val here = composition?.layers.orEmpty().filter { it.visible && inside(it, x, y) }
+        return here.firstOrNull { it.id == selected && it.text != null } ?: here.lastOrNull { it.text != null }
+            ?: here.minByOrNull { half(it)!!.let { (w, h) -> w * h } }
     }
 
     private fun onHandle(x: Float, y: Float): Boolean {
@@ -256,12 +257,14 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; dragged = false
                 val handle = onHandle(e.x, e.y)
-                val l = if (handle) layer(selected) else at(e.x, e.y)
-                hit = l?.id ?: -1
+                val top = if (handle) layer(selected) else at(e.x, e.y)
+                hit = top?.id ?: -1
+                // Seçili desen, üstünde yazı yoksa altındaki küçük desenden önce sürüklenir
+                val l = if (top?.text == null) layer(selected)?.takeIf { it.visible && inside(it, e.x, e.y) } ?: top else top
                 start = l
                 mode = when {
                     handle -> Mode.HANDLE.also { begin(e.x - center(l!!)[0], e.y - center(l)[1]) }
-                    // Asıl desen ekranı kapladığı için ancak seçiliyken sürüklenir
+                    // Desen ekranı kaplayabildiği için ancak seçiliyken sürüklenir
                     l != null && (l.text != null || l.id == selected) -> Mode.MOVE
                     else -> Mode.PAN
                 }
@@ -271,7 +274,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
                 dragged = true
                 val s = layer(selected)
                 val mx = (e.getX(0) + e.getX(1)) / 2; val my = (e.getY(0) + e.getY(1)) / 2
-                mode = if (s != null && s.visible && s.text != null && (inside(s, mx, my) || inside(s, e.getX(0), e.getY(0)) || inside(s, e.getX(1), e.getY(1))))
+                mode = if (s != null && s.visible && (inside(s, mx, my) || inside(s, e.getX(0), e.getY(0)) || inside(s, e.getX(1), e.getY(1))))
                     Mode.PINCH_LAYER else Mode.PINCH_VIEW
                 start = s
                 begin(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
@@ -304,7 +307,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         if (!dragged) {
             if (hypot(e.x - downX, e.y - downY) < slop) return
             dragged = true
-            if (mode == Mode.MOVE && hit != selected) onSelect(hit)
+            if (mode == Mode.MOVE && start!!.id != selected) onSelect(start!!.id)
         }
         val s = start
         when (mode) {
@@ -344,7 +347,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         val angle = (s.angle + Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() - startTurn).mod(360f)
         val near = ((angle / 45).roundToInt() * 45f)
         val snap = abs(angle - near) < 3
-        val size = if (s.text == null) s.size else (s.size * hypot(dx, dy) / startSpan).coerceIn(MIN_SIZE, MAX_SIZE)
+        val size = (s.size * hypot(dx, dy) / startSpan).coerceIn(range(s))
         change(s.copy(angle = if (snap) near.mod(360f) else angle, size = size), snap)
     }
 
@@ -360,7 +363,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         if (!dragged) return
         if (moving) layer(selected)?.let { l ->
             mode = Mode.NONE
-            onChange(l.copy(size = (l.size * 2).roundToInt() / 2f, angle = l.angle.roundToInt().toFloat().mod(360f)), true)
+            onChange(l.copy(size = if (l.text == null) l.size.roundToInt().toFloat() else (l.size * 2).roundToInt() / 2f, angle = l.angle.roundToInt().toFloat().mod(360f)), true)
         } else refresh()
     }
 
@@ -379,8 +382,8 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     }
 
     companion object {
-        const val MIN_SIZE = 6f
-        const val MAX_SIZE = 120f
+        /** Yazıda mm, desende yüzde */
+        fun range(l: Layer) = if (l.text == null) 25f..300f else 6f..120f
         private const val MAX_BITMAP = 2400f
     }
 }

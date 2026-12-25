@@ -2,6 +2,7 @@ package com.vp3viewer.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -58,7 +59,7 @@ class Letters(private val context: Context) {
         current = job
         id++
         val l = job.layer
-        val q = JSONObject().put("text", l.text).put("font", l.font).put("size", l.size.toDouble()).put("file", LetterFont.of(l.font).file)
+        val q = JSONObject().put("text", l.text).put("font", l.font).put("size", l.size.toDouble())
         main.postDelayed(late, SEW_MS)
         web!!.evaluateJavascript("sew($id, $q)", null)
     }
@@ -109,8 +110,11 @@ class Letters(private val context: Context) {
     /** Yalnızca uygulamanın içindeki dosyalar verilir; başka her adres boş döner. */
     private fun asset(url: String): WebResourceResponse {
         val path = url.removePrefix(ORIGIN)
+        if (path.startsWith("font?")) try {
+            Fonts.find(context, Uri.decode(path.removePrefix("font?")))?.let { return WebResourceResponse("font/ttf", null, it.open(context)) }
+        } catch (_: IOException) {}
         val type = when (path.substringAfterLast('.')) {
-            "html" -> "text/html"; "js" -> "text/javascript"; "wasm" -> "application/wasm"; "ttf" -> "font/ttf"; else -> null
+            "html" -> "text/html"; "js" -> "text/javascript"; "wasm" -> "application/wasm"; else -> null
         }
         if (path != url && type != null) try {
             return WebResourceResponse(type, if (type.startsWith("text")) "utf-8" else null, context.assets.open(path))

@@ -1,6 +1,6 @@
 package com.vp3viewer.app
 
-import android.graphics.Typeface
+import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -10,19 +10,21 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
@@ -31,23 +33,29 @@ import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
-/** Bir desenin üstüne saten yazı katmanları ekler; sonucu yeni bir VP3 olarak kaydeder. Asıl desen değişmez. */
+/**
+ * Kasnağa saten yazılar ve desenler yerleştirir; sonucu yeni bir VP3 olarak kaydeder. Asıl desenler değişmez.
+ * Desenle ([DetailActivity.EXTRA_URI]) ya da boş kasnakla açılır.
+ */
 class LettersActivity : AppCompatActivity() {
     private companion object {
         const val STATE = "composition"
         const val STATE_SELECTED = "selected"
-        const val BASE = 0
+        const val REQ_DESIGN = 1
+        const val REQ_FONT = 2
+        const val KEEP_MS = 7 * 24 * 3600 * 1000L
         const val MAX_TEXT = 80
         const val MENU_UNDO = 1
         val COLORS = intArrayOf(0x000000, 0xFFFFFF, 0x7F7F7F, 0xC62828, 0xE91E63, 0xF8BBD0, 0xEF6C00, 0xF9C80E, 0xB8860B, 0x6D4C41,
             0x2E7D32, 0x8BC34A, 0x00897B, 0x4FC3F7, 0x1565C0, 0x1A237E, 0x6A1B9A, 0xB39DDB)
     }
 
-    private lateinit var name: String
     private lateinit var canvas: ComposeView
     private lateinit var letters: Letters
-    private val chars = HashMap<LetterFont, FontChars>()
-    private var base: Design? = null
+    private val fonts = HashMap<String, LetterFont>()
+    /** Desen katmanlarının dikişleri; anahtar [Layer.source] */
+    private val designs = HashMap<String, Design>()
+    private var colors = emptyList<Int>()
     /** Katmanların son hazırlanan dikişleri; yenisi hazırlanırken ekranda bunlar durur */
     private val ready = HashMap<Int, Pair<String, Stitched>>()
     private val sizes = HashMap<Int, Float>()
@@ -67,13 +75,11 @@ class LettersActivity : AppCompatActivity() {
         setContentView(R.layout.activity_letters)
         setSupportActionBar(findViewById(R.id.toolbar))
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        title = intent.getStringExtra(DetailActivity.EXTRA_NAME) ?: "Yazı ekle"
-        name = intent.getStringExtra(DetailActivity.EXTRA_NAME) ?: "desen.vp3"
-        val uri = intent.getStringExtra(DetailActivity.EXTRA_URI)?.let(Uri::parse) ?: run { finish(); return }
+        title = "Yazı ve desen"
         letters = Letters(applicationContext)
         canvas = findViewById(R.id.canvas)
         canvas.fabric = Prefs(this).fabric
-        canvas.stitches = { l -> if (l.text == null) base?.let { it to 0f } else ready[l.id]?.let { it.second.design to sizes[l.id]!! } }
+        canvas.stitches = { l -> if (l.text == null) designs[l.source]?.let { it to 100f } else ready[l.id]?.let { it.second.design to sizes[l.id]!! } }
         canvas.onSelect = ::select
         canvas.onEdit = ::editText
         canvas.onChange = { l, done -> change(l, done) }
@@ -81,27 +87,76 @@ class LettersActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this) { leave() }
 
         val old = savedInstanceState?.getString(STATE)?.let(Composition::fromJson)
+        val uri = intent.getStringExtra(DetailActivity.EXTRA_URI)?.let(Uri::parse)
         thread {
-            val result = runCatching { Library.readDesign(this, name, uri) }
-            val fonts = runCatching { LetterFont.entries.associateWith { FontChars(assets.open("fonts/${it.file}").use { s -> s.readBytes() }) } }
+            File(cacheDir, "katman").listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - KEEP_MS }?.forEach { it.delete() }
+            for (f in Fonts.APP) f.info(this)
+            val first = if (old == null && uri != null) runCatching { read(uri, intent.getStringExtra(DetailActivity.EXTRA_NAME) ?: "desen.vp3") } else null
+            // Uygulama kapanıp açıldıysa katmanların desenlerini ve fontlarını yeniden oku
+            val again = old?.layers.orEmpty().filter { it.text == null }.map { it.source }.distinct()
+                .mapNotNull { p -> runCatching { p to Formats.read(p, File(p).readBytes()) }.getOrNull() }
+            val used = old?.layers.orEmpty().filter { it.text != null }.mapNotNull { Fonts.find(this, it.font) }
+            used.forEach { it.info(this) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                val d = result.getOrNull()
-                if (d == null || fonts.isFailure) {
-                    MaterialAlertDialogBuilder(this).setMessage(getString(R.string.load_error) + ": " + (result.exceptionOrNull()?.message ?: ""))
-                        .setPositiveButton("Tamam", null).setOnDismissListener { finish() }.show()
-                    return@runOnUiThread
-                }
-                chars.putAll(fonts.getOrThrow())
-                base = d
-                buildColors(d)
-                val hoop = Hoop.smallestFor(d.widthMm, d.heightMm) ?: Hoop.DREAM
-                comp = old ?: Composition(hoop, hoop.fit(d.widthMm, d.heightMm) == Hoop.Fit.ROTATED, listOf(Layer(BASE)))
+                designs.putAll(again)
+                used.forEach { fonts[it.id] = it }
+                comp = old?.let { c -> c.copy(layers = c.layers.filter { if (it.text == null) it.source in designs else it.font in fonts }) }
+                    ?: Composition(Hoop.H260, false, emptyList())
                 if (old != null) { saved = false; selected = savedInstanceState.getInt(STATE_SELECTED, -1) }
                 show()
-                if (old == null) addText()
+                first?.onSuccess { (source, name, d) -> addDesign(source, name, d); history.clear(); saved = true; selected = -1; show() }
+                    ?.onFailure { message(getString(R.string.load_error) + ": " + (it.message ?: "")) }
+                if (old != null && comp!!.layers.size < old.layers.size) message("Bazı katmanlar yeniden açılamadı.")
+                if (old == null && first?.isFailure != true) addText()
             }
         }
+    }
+
+    /** Deseni okur ve uygulamaya kopyalar: gönderen uygulamanın izni sonradan kalkabilir. @return kopyanın yolu, ad, desen */
+    private fun read(uri: Uri, name: String): Triple<String, String, Design> {
+        val bytes = Library.readBytes(this, uri)
+        val d = Formats.read(name, bytes)
+        val f = File(File(cacheDir, "katman").apply { mkdirs() }, md5(bytes) + "." + Formats.extension(name))
+        f.writeBytes(bytes)
+        return Triple(f.path, name, d)
+    }
+
+    private fun addDesign(source: String, name: String, d: Design) {
+        val c = comp ?: return
+        designs[source] = d
+        // İlk katman bir desense kasnak ona göre seçilir
+        val hoop = Hoop.smallestFor(d.widthMm, d.heightMm) ?: Hoop.DREAM
+        val start = if (c.layers.isNotEmpty()) c else Composition(hoop, hoop.fit(d.widthMm, d.heightMm) == Hoop.Fit.ROTATED, emptyList())
+        val l = Layer(nextId(c), source = source, name = name)
+        selected = l.id
+        // Desen yazılardan önce dikilir, yoksa yazının üstünü kapatır
+        val at = start.layers.indexOfFirst { it.text != null }.let { if (it < 0) start.layers.size else it }
+        apply(start.copy(layers = start.layers.take(at) + l + start.layers.drop(at)))
+    }
+
+    private fun nextId(c: Composition) = (c.layers.maxOfOrNull { it.id } ?: 0).coerceAtLeast(history.maxOfOrNull { h -> h.layers.maxOfOrNull { it.id } ?: 0 } ?: 0) + 1
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == REQ_DESIGN) {
+            val uri = data.getStringExtra(DetailActivity.EXTRA_URI)?.let(Uri::parse) ?: return
+            val name = data.getStringExtra(DetailActivity.EXTRA_NAME) ?: "desen.vp3"
+            thread {
+                val result = runCatching { read(uri, name) }
+                whenReady { result.onSuccess { (s, n, d) -> addDesign(s, n, d) }.onFailure { message("Desen okunamadı: ${it.message}") } }
+            }
+        } else if (requestCode == REQ_FONT) thread {
+            val result = runCatching { Fonts.add(this, data.data!!) }
+            whenReady { result.onSuccess(::useFont).onFailure { message(it.message ?: "Font eklenemedi") } }
+        }
+    }
+
+    /** Seçim ekranı açıkken uygulama kapanmışsa önce katmanların geri yüklenmesi beklenir. */
+    private fun whenReady(action: () -> Unit) {
+        runOnUiThread { if (!isDestroyed) { if (comp != null) action() else canvas.postDelayed({ whenReady(action) }, 100) } }
     }
 
     // ---------- Durum ----------
@@ -123,7 +178,7 @@ class LettersActivity : AppCompatActivity() {
         if (done) apply(c.with(l)) else {
             comp = c.with(l)
             canvas.composition = comp
-            if (l.text != null) showSize(l.size)
+            showSize(l)
         }
     }
 
@@ -132,6 +187,7 @@ class LettersActivity : AppCompatActivity() {
         show()
     }
 
+    private fun selectedLayer() = comp?.layers?.firstOrNull { it.id == selected }
     private fun selectedText() = comp?.layers?.firstOrNull { it.id == selected && it.text != null }
 
     private fun undo() {
@@ -154,14 +210,15 @@ class LettersActivity : AppCompatActivity() {
         val chip = findViewById<Chip>(R.id.hoop)
         chip.text = "Kasnak ${hoopName(c.hoop, c.turned)} ▾"
         findViewById<Chip>(R.id.layers).text = "Katmanlar (${c.layers.size})"
-        val t = selectedText()
-        findViewById<View>(R.id.panel).visibility = if (t == null) View.GONE else View.VISIBLE
-        if (t != null) {
-            val fonts = findViewById<ChipGroup>(R.id.fonts)
-            fonts.check(fonts.getChildAt(LetterFont.of(t.font).ordinal).id)
-            showSize(t.size)
+        val l = selectedLayer()
+        findViewById<View>(R.id.panel).visibility = if (l == null) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.font, R.id.edit, R.id.colors_scroll)) findViewById<View>(id).visibility = if (l?.text == null) View.GONE else View.VISIBLE
+        if (l != null) showSize(l)
+        if (l?.text != null) {
+            findViewById<Chip>(R.id.font).apply { val f = fonts.getValue(l.font); text = "${f.title} ▾"; typeface = f.typeface(context) }
+            buildColors()
             val row = findViewById<LinearLayout>(R.id.colors)
-            for (i in 0 until row.childCount) row.getChildAt(i).let { it.isSelected = it.tag == t.rgb; mark(it) }
+            for (i in 0 until row.childCount) row.getChildAt(i).let { it.isSelected = it.tag == l.rgb; mark(it) }
         }
         showStatus()
     }
@@ -177,7 +234,7 @@ class LettersActivity : AppCompatActivity() {
             val room = (if (c.turned) c.hoop.h else c.hoop.w) - 8f
             if (s.design.widthMm > room) {
                 val size = (now.size * room / s.design.widthMm * 2).toInt() / 2f
-                if (size >= ComposeView.MIN_SIZE) {
+                if (size >= ComposeView.range(now).start) {
                     comp = c.with(now.copy(size = size))
                     show()
                     return@sew
@@ -194,7 +251,7 @@ class LettersActivity : AppCompatActivity() {
     private fun merged(): Design? {
         val c = comp ?: return null
         val parts = c.layers.filter { it.visible }.mapNotNull { l ->
-            (if (l.text == null) base else ready[l.id]?.second?.design)?.let { Composer.place(it, l) }
+            (if (l.text == null) designs[l.source] else ready[l.id]?.second?.design)?.let { Composer.place(it, l) }
         }
         return if (parts.isEmpty()) null else Composer.merge(parts)
     }
@@ -208,13 +265,14 @@ class LettersActivity : AppCompatActivity() {
         for (b in listOf(R.id.save, R.id.send)) findViewById<Button>(b).isEnabled = d != null && !wait && !busy
         val info = findViewById<TextView>(R.id.info)
         val tr = Locale("tr")
-        var serious = true
+        var serious = c.layers.isNotEmpty()
         val warning = when {
             stuck -> "Yazı hazırlanamadı; yazıyı, boyu ya da fontu değiştirip yeniden deneyin."
-            d == null -> "Bütün katmanlar gizli."
+            d == null -> if (c.layers.isEmpty()) "Kasnak boş. Yazı ya da desen ekleyin." else "Bütün katmanlar gizli."
             !Composer.fits(d, c.hoop, c.turned) -> "Kasnağın dışına taşıyor. Küçültün, kaydırın ya da daha büyük kasnak seçin."
-            else -> c.layers.filter { it.visible && it.text != null }.sortedByDescending { it.id == selected }
-                .firstNotNullOfOrNull { l -> ready[l.id]?.takeIf { it.first == l.key }?.let { Composer.advice(it.second.notes) } }
+            else -> c.layers.filter { it.visible }.sortedByDescending { it.id == selected }.firstNotNullOfOrNull { l ->
+                if (l.text == null) Composer.scaleAdvice(l.size) else ready[l.id]?.takeIf { it.first == l.key }?.let { Composer.advice(it.second.notes) }
+            }
                 ?.also { serious = false }
                 ?: if (d.stitchCount > MACHINE_MAX_STITCHES) "Makinenin sınırı olan yaklaşık 500.000 dikişi aşıyor." else null
         }
@@ -227,46 +285,125 @@ class LettersActivity : AppCompatActivity() {
     // ---------- Yazı paneli ----------
 
     private fun buildPanel() {
-        val fonts = findViewById<ChipGroup>(R.id.fonts)
-        for (f in LetterFont.entries) fonts.addView(Chip(this, null, com.google.android.material.R.attr.chipStyle).apply {
-            id = View.generateViewId()
-            text = f.family
-            textSize = 18f
-            isCheckable = true
-            typeface = Typeface.createFromAsset(assets, "fonts/${f.file}")
-            setOnClickListener {
-                val l = selectedText() ?: return@setOnClickListener
-                val missing = chars[f]!!.missing(l.text!!)
-                if (missing.isEmpty()) apply(comp!!.with(l.copy(font = f.family)))
-                else { show(); message("${f.family} fontunda şu karakterler yok: $missing") }
-            }
-        })
+        findViewById<View>(R.id.font).setOnClickListener { chooseFont() }
         findViewById<Slider>(R.id.size).apply {
             addOnChangeListener { _, value, user ->
-                if (user) selectedText()?.let { change(it.copy(size = value.roundToInt().toFloat()), false) }
+                if (user) selectedLayer()?.let { change(it.copy(size = value.roundToInt().toFloat()), false) }
             }
             addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
                 override fun onStartTrackingTouch(s: Slider) {}
-                override fun onStopTrackingTouch(s: Slider) { selectedText()?.let { change(it, true) } }
+                override fun onStopTrackingTouch(s: Slider) { selectedLayer()?.let { change(it, true) } }
             })
         }
         findViewById<View>(R.id.edit).setOnClickListener { selectedText()?.let { editText(it.id) } }
-        findViewById<View>(R.id.add).setOnClickListener { if (base != null) addText() }
+        findViewById<View>(R.id.add).setOnClickListener { if (comp != null) addText() }
+        findViewById<View>(R.id.add_design).setOnClickListener {
+            @Suppress("DEPRECATION")
+            if (comp != null) startActivityForResult(Intent(this, MainActivity::class.java).putExtra(EXTRA_PICK, true), REQ_DESIGN)
+        }
         findViewById<View>(R.id.layers).setOnClickListener { if (comp != null) showLayers() }
         findViewById<View>(R.id.hoop).setOnClickListener { chooseHoop() }
         findViewById<View>(R.id.save).setOnClickListener { save(false) }
         findViewById<View>(R.id.send).setOnClickListener { save(true) }
     }
 
-    private fun showSize(size: Float) {
-        findViewById<TextView>(R.id.size_text).text = String.format(Locale("tr"), if (size % 1 == 0f) "Boy %.0f mm" else "Boy %.1f mm", size)
-        findViewById<Slider>(R.id.size).value = size.coerceIn(ComposeView.MIN_SIZE, ComposeView.MAX_SIZE)
+    private fun showSize(l: Layer) {
+        val tr = Locale("tr")
+        findViewById<TextView>(R.id.size_text).text = if (l.text != null) String.format(tr, if (l.size % 1 == 0f) "Boy %.0f mm" else "Boy %.1f mm", l.size)
+            else designs[l.source]!!.let { String.format(tr, "%%%.0f\n%.0f × %.0f mm", l.size, it.widthMm * l.size / 100, it.heightMm * l.size / 100) }
+        val range = ComposeView.range(l)
+        findViewById<Slider>(R.id.size).apply {
+            // Değer hiçbir an aralığın dışında kalmasın
+            if (valueFrom != range.start || valueTo != range.endInclusive) { valueFrom = minOf(range.start, value); valueTo = maxOf(range.endInclusive, value) }
+            value = l.size.coerceIn(range)
+            valueFrom = range.start; valueTo = range.endInclusive
+        }
     }
 
-    /** Önce desenin kendi iplikleri: aynı renk seçilirse yeni iplik gerekmez. */
-    private fun buildColors(d: Design) {
+    /** Fontları seçili yazıyla gösteren liste */
+    private fun chooseFont() {
+        val l = selectedText() ?: return
+        val sheet = BottomSheetDialog(this)
+        val list = ListView(this).apply { divider = null; isNestedScrollingEnabled = true }
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val sample = l.text!!.lines().first().take(28)
+        list.addHeaderView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+            addView(TextView(context).apply { text = "Yazı tipi"; textSize = 20f })
+            addView(Button(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+                text = "Font dosyası ekle (TTF, OTF)"
+                setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+                setOnClickListener {
+                    sheet.dismiss()
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_FONT)
+                }
+            }, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }, null, false)
+        var rows = emptyList<Any>() // grup başlığı ya da font
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(i: Int) = rows[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getViewTypeCount() = 2
+            override fun getItemViewType(i: Int) = if (rows[i] is LetterFont) 1 else 0
+            override fun isEnabled(i: Int) = rows[i] is LetterFont
+            override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+                val f = rows[i] as? LetterFont ?: return ((old as? TextView) ?: TextView(this@LettersActivity).apply {
+                    textSize = 13f; setPadding(pad, pad, pad, pad / 4)
+                    setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+                }).apply { text = (rows[i] as LetterFont.Group).label }
+                val row = (old as? LinearLayout) ?: LinearLayout(this@LettersActivity).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, pad / 2)
+                    addView(TextView(context).apply { textSize = 24f; maxLines = 1; setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface)) })
+                    addView(TextView(context).apply { textSize = 12f })
+                }
+                val missing = f.info(this@LettersActivity).missing(sample)
+                (row.getChildAt(0) as TextView).apply { text = sample; typeface = f.typeface(context); alpha = if (missing.isEmpty()) 1f else .35f }
+                (row.getChildAt(1) as TextView).text = (if (f.id == selectedText()?.font) "✓ " else "") + f.title + if (missing.isEmpty()) "" else "  ·  eksik: $missing"
+                return row
+            }
+        }
+        list.adapter = adapter
+        fun fill(all: List<LetterFont>, last: Boolean) {
+            rows = LetterFont.Group.entries.flatMap { g -> all.filter { it.group == g }.let { if (it.isEmpty()) emptyList() else listOf<Any>(g) + it } }
+            adapter.notifyDataSetChanged()
+            if (last) list.setSelection((rows.indexOfFirst { (it as? LetterFont)?.id == l.font } - 1).coerceAtLeast(0))
+        }
+        fill(Fonts.APP, false)
+        thread { val all = Fonts.all(this); runOnUiThread { if (!isDestroyed) fill(all, true) } }
+        list.setOnItemClickListener { _, _, i, _ -> (list.getItemAtPosition(i) as? LetterFont)?.let { sheet.dismiss(); useFont(it) } }
+        list.setOnItemLongClickListener { _, _, i, _ ->
+            val f = list.getItemAtPosition(i) as? LetterFont
+            if (f?.group != LetterFont.Group.OWN) return@setOnItemLongClickListener false
+            if (comp!!.layers.any { it.font == f.id }) message("Bu font kasnaktaki bir yazıda kullanılıyor.")
+            else MaterialAlertDialogBuilder(this).setMessage("\"${f.title}\" fontu uygulamadan silinsin mi?").setPositiveButton("Sil") { _, _ ->
+                Fonts.remove(f); fill(rows.filterIsInstance<LetterFont>() - f, false)
+            }.setNegativeButton("Vazgeç", null).show()
+            true
+        }
+        sheet.setContentView(list)
+        sheet.behavior.peekHeight = resources.displayMetrics.heightPixels * 2 / 3
+        sheet.show()
+    }
+
+    private fun useFont(f: LetterFont) {
+        val l = selectedText() ?: return
+        val missing = f.info(this).missing(l.text!!)
+        if (missing.isNotEmpty()) { message("${f.title} fontunda şu karakterler yok: $missing"); return }
+        fonts[f.id] = f
+        apply(comp!!.with(l.copy(font = f.id)))
+    }
+
+    /** Önce kasnaktaki desenlerin iplikleri: aynı renk seçilirse yeni iplik gerekmez. */
+    private fun buildColors() {
+        val own = comp!!.layers.filter { it.text == null }.flatMap { designs[it.source]!!.blocks }.map { it.thread.rgb and 0xFFFFFF }.distinct()
         val row = findViewById<LinearLayout>(R.id.colors)
-        val own = d.blocks.map { it.thread.rgb and 0xFFFFFF }.distinct()
+        if (own == colors && row.childCount > 0) return
+        colors = own
+        row.removeAllViews()
         val side = (48 * resources.displayMetrics.density).toInt()
         for (rgb in (own + COLORS.toList()).distinct()) row.addView(View(this).apply {
             tag = rgb
@@ -286,20 +423,21 @@ class LettersActivity : AppCompatActivity() {
         v.background = android.graphics.drawable.InsetDrawable(dot, ((if (v.isSelected) 4 else 8) * dp).toInt())
     }
 
-    private fun addText() = askText(null, LetterFont.OSWALD) { text ->
+    private fun addText() = askText(null, Fonts.APP[0]) { text ->
         val c = comp ?: return@askText
         val used = c.layers.lastOrNull { it.text != null }
-        val font = used?.font?.let(LetterFont::of)?.takeIf { chars[it]!!.missing(text).isEmpty() }
-            ?: LetterFont.entries.first { chars[it]!!.missing(text).isEmpty() }
+        val font = used?.font?.let(fonts::get)?.takeIf { it.info(this).missing(text).isEmpty() }
+            ?: Fonts.APP.first { it.info(this).missing(text).isEmpty() }
+        fonts[font.id] = font
         val h = (if (c.turned) c.hoop.w else c.hoop.h) / 2f
         val size = used?.size ?: 25f
         // Desenin altı, üstü ya da ortası: başka bir yazının üstüne gelmeyen ilk yer
         val d = merged()
         val edge = (h - size / 2 - 4).coerceAtLeast(0f)
-        val y = listOf((d?.maxY ?: 0f) / 10 + size / 2 + 4, (d?.minY ?: 0f) / 10 - size / 2 - 4, 0f, h / 2, -h / 2)
+        val y = if (d == null) 0f else listOf(d.maxY / 10 + size / 2 + 4, d.minY / 10 - size / 2 - 4, 0f, h / 2, -h / 2)
             .map { it.coerceIn(-edge, edge) }
             .let { all -> all.firstOrNull { y -> c.layers.none { it.text != null && kotlin.math.abs(it.y - y) < (it.size + size) / 2 } } ?: all[0] }
-        val l = Layer((c.layers.maxOf { it.id }) + 1, text, font.family, size, used?.rgb ?: 0, 0f, y)
+        val l = Layer(nextId(c), text, font.id, size, used?.rgb ?: 0, 0f, y)
         selected = l.id
         fresh.add(l.id)
         apply(c.copy(layers = c.layers + l))
@@ -307,7 +445,7 @@ class LettersActivity : AppCompatActivity() {
 
     private fun editText(id: Int) {
         val l = comp?.layers?.firstOrNull { it.id == id && it.text != null } ?: return
-        askText(l.text, LetterFont.of(l.font)) { text -> comp?.layers?.firstOrNull { it.id == id }?.let { apply(comp!!.with(it.copy(text = text))) } }
+        askText(l.text, fonts.getValue(l.font)) { text -> comp?.layers?.firstOrNull { it.id == id }?.let { apply(comp!!.with(it.copy(text = text))) } }
     }
 
     private fun askText(current: String?, font: LetterFont, done: (String) -> Unit) {
@@ -315,7 +453,7 @@ class LettersActivity : AppCompatActivity() {
             setText(current); setSelection(text.length)
             hint = "Örneğin: İyi ki doğdun"
             textSize = 24f
-            typeface = Typeface.createFromAsset(assets, "fonts/${font.file}")
+            typeface = font.typeface(context)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             filters = arrayOf(InputFilter.LengthFilter(MAX_TEXT))
             maxLines = 4
@@ -335,7 +473,7 @@ class LettersActivity : AppCompatActivity() {
             // Klavyeler düz kesme yerine kıvrık olanını, boşluk yerine bölünmez boşluk yazabilir
             val text = input.text.toString().replace('\u00A0', ' ').replace("\r", "").lines().joinToString("\n") { it.trim() }.trim()
             // Yeni yazıda uygun font seçilir; düzenlemede seçili font aranır
-            val missing = if (current != null) chars[font]!!.missing(text) else chars.values.map { it.missing(text) }.minBy { it.length }
+            val missing = if (current != null) font.info(this).missing(text) else Fonts.APP.map { it.info(this).missing(text) }.minBy { it.length }
             if (missing.isNotEmpty()) input.error = "Bu karakterler dikilemiyor: $missing" else { d.dismiss(); done(text) }
         }
     }
@@ -353,7 +491,7 @@ class LettersActivity : AppCompatActivity() {
             list.addView(TextView(this).apply { text = "Katmanlar"; textSize = 20f; setPadding(pad, pad, pad, 0) })
             list.addView(TextView(this).apply { text = "En alttaki önce dikilir."; setPadding(pad, 0, pad, pad / 2) })
             for ((i, l) in c.layers.withIndex().reversed()) {
-                val title = l.text?.replace('\n', ' ') ?: name
+                val title = l.text?.replace('\n', ' ') ?: l.name
                 fun button(icon: Int, label: String, on: Boolean = true, act: () -> Unit) = ImageButton(this).apply {
                     setImageResource(icon)
                     contentDescription = "$label: $title"
@@ -376,18 +514,17 @@ class LettersActivity : AppCompatActivity() {
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
                         gravity = Gravity.CENTER_VERTICAL
-                        if (l.text != null) typeface = Typeface.createFromAsset(assets, "fonts/${LetterFont.of(l.font).file}")
+                        if (l.text != null) typeface = fonts[l.font]?.typeface(context)
                         if (l.id == selected) setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
                         setPadding(pad / 2, 0, pad / 2, 0)
                         setOnClickListener { select(l.id); sheet.dismiss() }
                     }, LinearLayout.LayoutParams(0, (56 * dp).toInt(), 1f))
                     addView(button(R.drawable.ic_up, "Üste al", i < c.layers.lastIndex) { swap(i + 1) }, side, side)
                     addView(button(R.drawable.ic_down, "Alta al", i > 0) { swap(i - 1) }, side, side)
-                    // Asıl desen silinmez, gizlenebilir
-                    if (l.text != null) addView(button(R.drawable.ic_delete, "Sil") {
+                    addView(button(R.drawable.ic_delete, "Sil") {
                         if (selected == l.id) selected = -1
                         apply(c.copy(layers = c.layers - l))
-                    }, side, side) else addView(View(context), side, side)
+                    }, side, side)
                 })
             }
             list.addView(View(this), 1, pad)
@@ -424,7 +561,8 @@ class LettersActivity : AppCompatActivity() {
 
     private fun askName(d: Design, send: Boolean) {
         val words = comp!!.layers.firstOrNull { it.visible && it.text != null }?.text?.replace('\n', ' ')?.take(30)?.trim()
-        val start = name.substringBeforeLast('.') + (words?.let { " - $it" } ?: "")
+        val first = comp!!.layers.firstOrNull { it.visible && it.text == null }?.name?.substringBeforeLast('.')
+        val start = listOfNotNull(first, words).joinToString(" - ")
         val dialogs = CategoryDialogs(this)
         dialogs.askFileName(start.replace(Regex("[/\\\\:*?\"<>|]"), " ").trim()) { file ->
             val own = intent.getStringExtra(DetailActivity.EXTRA_CATEGORY)
@@ -455,7 +593,7 @@ class LettersActivity : AppCompatActivity() {
                     if (send) ShareHelper(this).toMachine(listOf(Uri.fromFile(f) to f.name))
                     else MaterialAlertDialogBuilder(this).setMessage("\"${f.name}\", \"${category.shownPath}\" kategorisine kaydedildi.")
                         .setPositiveButton("Tamam", null).setNeutralButton("Deseni aç") { _, _ ->
-                            startActivity(android.content.Intent(this, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_URI, Uri.fromFile(f).toString())
+                            startActivity(Intent(this, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_URI, Uri.fromFile(f).toString())
                                 .putExtra(DetailActivity.EXTRA_NAME, f.name).putExtra(DetailActivity.EXTRA_CATEGORY, category))
                             finish()
                         }.show()
@@ -467,7 +605,7 @@ class LettersActivity : AppCompatActivity() {
     // ---------- Ekran ----------
 
     private fun leave() {
-        if (saved || comp?.layers?.any { it.text != null } != true) { finish(); return }
+        if (saved || comp?.layers.isNullOrEmpty()) { finish(); return }
         MaterialAlertDialogBuilder(this).setMessage("Kaydedilmemiş değişiklikler silinsin mi?")
             .setPositiveButton("Sil ve çık") { _, _ -> finish() }.setNegativeButton("Vazgeç", null).show()
     }

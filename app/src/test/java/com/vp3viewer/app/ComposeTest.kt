@@ -108,10 +108,29 @@ class ComposeTest {
     }
 
     @Test fun fontsHaveTurkishLetters() {
-        for (f in LetterFont.entries) {
-            val chars = FontChars(File("app/src/main/assets/fonts/${f.file}").readBytes())
-            assertEquals(f.family, "", chars.missing("abcçdefgğhıijklmnoöprsştuüvyzqwx ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZQWX\n0123456789.,!?&-'"))
-            assertEquals(f.family, "😀 中", chars.missing("a😀b中😀"))
+        val dir = File("app/src/main/assets/fonts")
+        assertEquals(dir.list()!!.filter { it.endsWith(".ttf") }.toSet(), Fonts.APP.map { it.id.removePrefix("uygulama/") + ".ttf" }.toSet())
+        for (f in Fonts.APP) {
+            val file = FontFile(File(dir, f.id.removePrefix("uygulama/") + ".ttf").readBytes())
+            assertEquals(f.title, "", file.missing(Fonts.TURKISH + "qxwQXW .,!?&-'\n"))
+            assertEquals(f.title, "😀 中", file.missing("a😀b中😀")); assertEquals(f.title, file.title); assertTrue(file.upright)
+            assertTrue(File(dir, f.id.removePrefix("uygulama/") + ".txt").length() > 1000)
         }
+    }
+
+    @Test fun badFontFilesFailCleanly() {
+        val good = File("app/src/main/assets/fonts/anton.ttf").readBytes(); val rnd = java.util.Random(2)
+        for (k in 0 until 300) {
+            val bad = if (k % 3 == 0) good.copyOf(rnd.nextInt(good.size)) else good.clone().also { b -> repeat(20) { b[rnd.nextInt(600)] = rnd.nextInt().toByte() } }
+            try { FontFile(bad) } catch (_: FormatException) {} catch (_: IndexOutOfBoundsException) {} catch (_: IllegalArgumentException) {} catch (_: NegativeArraySizeException) {}
+        }
+    }
+
+    @Test fun designsAreResized() {
+        val big = Composer.place(sample, Layer(1, size = 150f, x = 5f, angle = 90f))
+        assertEquals(sample.widthMm * 1.5f, big.heightMm, .01f); assertEquals(50f, big.centerX, .1f); assertEquals(sample.stitchCount, big.stitchCount)
+        assertEquals(sample.blocks.map { it.thread.label }, big.blocks.map { it.thread.label })
+        val back = Formats.read("a.vp3", Vp3Writer.write(big)); assertEquals(big.widthMm, back.widthMm, .21f); assertEquals(big.heightMm, back.heightMm, .21f)
+        assertNull(Composer.scaleAdvice(80f)); assertNull(Composer.scaleAdvice(120f)); assertNotNull(Composer.scaleAdvice(121f)); assertNotNull(Composer.scaleAdvice(79f))
     }
 }

@@ -1,18 +1,43 @@
 <!DOCTYPE html><meta charset="utf-8"><title>ZigZag</title>
 <script type="module">
 // ZigZag'in saten yazı motoru (github.com/simpsoka/zigzag, Apache 2.0); bkz. Letters.kt
-import init, { Studio, add_font } from './zigzag_editor.js';
-const fonts = new Set();
+import init, { Studio, add_font, font_families } from './zigzag_editor.js';
+const fonts = new Map(); // font kimliği → motordaki aile adı
 let studio;
+
+// Motor fontu aile adıyla bulur; aynı aileden iki dosya (Roboto ve Roboto Bold) karışmasın diye her dosyaya kendi adı verilir
+function rename(b, n) {
+  const v = new DataView(b.buffer);
+  const id = 'Q' + n.toString(36) + 'Q';
+  for (let i = 0; i < v.getUint16(4); i++) {
+    const t = 12 + 16 * i;
+    if (String.fromCharCode(...b.subarray(t, t + 4)) !== 'name') continue;
+    const at = v.getUint32(t + 8), store = at + v.getUint16(at + 4);
+    for (let k = 0; k < v.getUint16(at + 2); k++) {
+      const r = at + 6 + 12 * k, wide = v.getUint16(r) !== 1;
+      if (![1, 16, 21].includes(v.getUint16(r + 6))) continue;
+      const from = store + v.getUint16(r + 10), count = v.getUint16(r + 8) / (wide ? 2 : 1);
+      for (let j = 0; j < count; j++) {
+        const c = j < id.length ? id.charCodeAt(j) : 120;
+        if (wide) v.setUint16(from + 2 * j, c); else b[from + j] = c;
+      }
+    }
+  }
+}
+window.load = (id, bytes) => {
+  const before = new Set(JSON.parse(font_families()));
+  rename(bytes, fonts.size);
+  add_font(bytes);
+  const family = JSON.parse(font_families()).find(f => !before.has(f));
+  if (!family) throw new Error('font açılamadı');
+  fonts.set(id, family);
+};
 window.sew = async (id, q) => {
   try {
-    if (!fonts.has(q.file)) {
-      add_font(new Uint8Array(await (await fetch('../fonts/' + q.file)).arrayBuffer()));
-      fonts.add(q.file);
-    }
+    if (!fonts.has(q.font)) load(q.font, new Uint8Array(await (await fetch('../font?' + encodeURIComponent(q.font))).arrayBuffer()));
     studio.clear();
     // Dosya hep (0,0)'dan başlar; yazı uzakta durunca oradan ilk harfe gidiş dikiş değil atlama olur
-    studio.add_text(q.text, q.font, q.size, 'satin', '#000000', 500, 0);
+    studio.add_text(q.text, fonts.get(q.font), q.size, 'satin', '#000000', 500, 0);
     const notes = JSON.parse(studio.plan()).issues.map(i => i.message).join('\n');
     const bytes = studio.export('vp3');
     let s = '';

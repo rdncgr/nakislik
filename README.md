@@ -17,9 +17,11 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Aynı desenleri bulma: içeriği birebir aynı dosyaları gösterir, fazla kopyaları siler (her desenden en az biri kalır)
 - Dikiş sırasını oynatma ve tahminî dikim süresi (dakikada ortalama 650 dikiş, renk değişimi başına 1,5 dakika)
 - Kategorilerde iç içe alt klasörler, yol satırıyla gezinme, taşıma; Drive yedeği aynı ağacı korur
-- Yazı ekle: desenin üstüne saten yazı katmanları (8 font, Türkçe harfler), taşıma, döndürme, boy, renk ve sıra; sonuç yeni bir VP3 olarak kaydedilir, asıl desen değişmez
+- Telefon › Klasörler: telefonun gerçek klasör ağacında gezinme; geri dönünce liste kaldığı yerde durur
+- Yazı ve desen: kasnağa istenen sayıda saten yazı ve desen katmanı (yalnız yazı da olur), taşıma, döndürme, boyutlandırma, renk ve sıra; sonuç yeni bir VP3 olarak kaydedilir, asıl desenler değişmez. Desen boyutlandırılırken dikiş sayısı korunur, %80–120 dışında uyarılır
+- Yazı fontları: uygulamayla gelen 24 font, telefonun Türkçe harfleri tam olan fontları ve eklenen TTF/OTF dosyaları
 - Makineye gönder (WiFi): CREATIVATE Vault sitesini uygulama içinde açar, sayfa dosya isteyince seçili desenleri verir; girişi ve göndermeyi kullanıcı yapar (hizmetin koşulları otomatik erişimi yasaklar)
-- Silme: seçilen desenler ya da klasördeki desenler telefondan silinir (desen olmayan dosyalara dokunmaz)
+- Silme: seçilen desenler ya da klasördeki (alt klasörleriyle birlikte) desenler telefondan silinir; desen olmayan dosyalara dokunmaz
 - Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz). WhatsApp'ta arşive dokununca da önerilir
 - Kategoriler: desenlerin kopyaları uygulama içinde kategorilere ayrılır
 - WhatsApp, e-posta ya da dosya yöneticisinde bir desene dokununca "Birlikte aç" listesinde çıkar

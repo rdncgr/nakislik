@@ -33,6 +33,12 @@ import java.text.Normalizer
 import java.util.Locale
 import kotlin.concurrent.thread
 
+/** true ise [MainActivity] dokunulan deseni açmaz; adresini ve adını çağıran ekrana verir. */
+const val EXTRA_PICK = "pick"
+
+/** Son desenin seçildiği klasör, kategori ve kaydırma konumları: sonraki desen aynı yerden seçilir */
+private var lastPick: Triple<String?, String?, Map<String, Pair<Int, Int>>>? = null
+
 class MainActivity : AppCompatActivity() {
 
     private companion object {
@@ -52,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_MACHINE = 17
         const val MENU_MOVE = 18
         const val MENU_LICENSES = 19
+        const val MENU_COMPOSE = 20
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
         val SYSTEM_DIRS = setOf("Download", "Documents", "Pictures", "DCIM", "Movies", "Music", "Android")
@@ -78,6 +85,16 @@ class MainActivity : AppCompatActivity() {
     private var category: String? = null
     /** Telefon sekmesinde içine girilen klasörün yolu */
     private var folder: String? = null
+    private var roots: Map<File, String> = emptyMap()
+    private var tree = FolderTree(emptyList(), emptyList())
+    /** Telefon sekmesinde klasör ağacında mı geziliyor */
+    private val inTree get() = tab == Tab.PHONE && prefs.folders && !favorites
+    /** Gösterilen yer ve her yerin son kaydırma konumu: geri dönünce liste kaldığı yerden sürer */
+    private var place = ""
+    private val scrolls = HashMap<String, Pair<Int, Int>>()
+    private var scrollTo: Pair<Int, Int>? = null
+    /** Yazı ekranı için desen seçiliyor */
+    private val picking get() = intent.getBooleanExtra(EXTRA_PICK, false)
     /** Yalnızca yıldızlı desenler mi gösteriliyor */
     private var favorites = false
     private var driveText = ""
@@ -127,7 +144,7 @@ class MainActivity : AppCompatActivity() {
             val place = v.findViewById<TextView>(R.id.place)
             place.text = e.place
             // Aynı satırdaki kartların boyu eşit kalsın
-            place.visibility = if (inCategories) View.GONE else View.VISIBLE
+            place.visibility = if (inCategories || inTree && query.isEmpty()) View.GONE else View.VISIBLE
             val details = v.findViewById<TextView>(R.id.details)
             val i = e.info
             hoop.visibility = if (i?.ok == true) View.VISIBLE else View.GONE
@@ -154,9 +171,14 @@ class MainActivity : AppCompatActivity() {
         drive.restore(savedInstanceState)
         opener.restore(savedInstanceState)
         tab = prefs.tab
+        if (picking && tab == Tab.BACKUP) tab = Tab.PHONE
         category = savedInstanceState?.getString("category")?.takeIf { it in store.list() }
         folder = savedInstanceState?.getString("folder")
         favorites = savedInstanceState?.getBoolean("favorites") == true
+        if (picking && savedInstanceState == null) lastPick?.let { (f, c, at) ->
+            if (tab == Tab.PHONE) folder = f else category = c?.takeIf { it in store.list() }
+            scrolls.putAll(at)
+        }
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         status = findViewById(R.id.status)
@@ -208,6 +230,7 @@ class MainActivity : AppCompatActivity() {
             else -> null
         }?.takeIf { it.scheme == "content" && savedInstanceState == null }
 
+        if (picking) findViewById<BottomNavigationView>(R.id.tabs).menu.findItem(TABS.entries.first { it.value == Tab.BACKUP }.key).isVisible = false
         changePlace(false)
         archive?.let(opener::open)
         if (prefs.driveAccount != null) {
@@ -268,45 +291,58 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Sekme, klasör ya da kategori değişti. */
-    private fun changePlace(clearSearch: Boolean = true) {
+    private fun changePlace(clearSearch: Boolean = true, rescan: Boolean = true) {
+        if (scrollTo == null) scrolls[place] = grid.firstVisiblePosition to ((grid.getChildAt(0)?.top ?: 0) - grid.paddingTop)
         selection?.finish()
-        if (clearSearch) { query = ""; search.setText("") }
+        if (clearSearch) { query = ""; search.setText("") } // listeyi eski içerikle bir kez yeniler; konum bundan sonra belirlenir
+        val before = place
+        place = "$tab|$favorites|${prefs.folders}|${category ?: folder ?: ""}"
+        // Alt klasöre girince baştan, geri çıkınca kaldığı yerden
+        val deeper = place.length > before.length && (before.endsWith("|") && place.startsWith(before) || place.startsWith("$before/"))
+        scrollTo = if (deeper) 0 to 0 else scrolls[place] ?: (0 to 0)
         hideKeyboard()
         val backup = tab == Tab.BACKUP
         findViewById<View>(R.id.page_list).visibility = if (backup) View.GONE else View.VISIBLE
         findViewById<View>(R.id.page_backup).visibility = if (backup) View.VISIBLE else View.GONE
-        fab.visibility = if (backup) View.GONE else View.VISIBLE
+        fab.visibility = if (backup || picking) View.GONE else View.VISIBLE
         fab.setIconResource(if (tab == Tab.PHONE) R.drawable.ic_open else R.drawable.ic_add)
         fab.text = if (tab == Tab.PHONE) "Aç" else if (category == null) "Yeni kategori" else "Ekle"
         search.hint = if (inCategories && category == null) "Kategorilerde ara" else "Desenlerde ara"
-        title = category?.leaf ?: folder?.let { if (it in Device.roots(this).keys.map(File::getPath)) "Ana klasör" else folderName(File(it)) } ?: when (tab) {
-            Tab.PHONE -> getString(R.string.app_name)
+        title = category?.leaf ?: folder?.let(::folderTitle) ?: when (tab) {
+            Tab.PHONE -> if (picking) "Desen seçin" else getString(R.string.app_name)
             Tab.CATEGORIES -> "Kategoriler"
             Tab.BACKUP -> "Yedek"
         }
-        supportActionBar?.setDisplayHomeAsUpEnabled(category != null || folder != null)
+        supportActionBar?.setDisplayHomeAsUpEnabled(category != null || folder != null || picking)
         supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_back)
         invalidateOptionsMenu()
         updateChips()
         showPath()
+        if (tab == Tab.PHONE && device.isNotEmpty() && Device.allowed(this)) {
+            // Eldeki listeyle hemen göster; yalnızca klasör değişince telefon yeniden taranmaz
+            all = phoneView()
+            refresh()
+            if (rescan) load()
+            return
+        }
         all = emptyList(); indexing = 0
-        if (backup) { loadToken++; updateDrive() } else { load(); grid.setSelection(0) }
+        if (backup) { loadToken++; updateDrive() } else load()
     }
 
-    /** "Kategoriler › Bebek › Çiçekler": her parçaya dokununca oraya gidilir. */
+    /** "Kategoriler › Bebek › Çiçekler" ya da "Telefon › İndirilenler › Nakış": her parçaya dokununca oraya gidilir. */
     private fun showPath() {
         val row = findViewById<LinearLayout>(R.id.path)
         val scroll = findViewById<HorizontalScrollView>(R.id.path_scroll)
         row.removeAllViews()
-        val here = category
+        val here = if (inCategories) category else folder?.takeIf { inTree }
         scroll.visibility = if (here == null) View.GONE else View.VISIBLE
         if (here == null) return
-        val steps = listOf<String?>(null) + generateSequence(here) { it.parentPath }.toList().reversed()
+        val steps = listOf<String?>(null) + if (inCategories) generateSequence(here) { it.parentPath }.toList().reversed() else tree.steps(here)
         val pad = (8 * resources.displayMetrics.density).toInt()
         for (step in steps) {
             if (step != null) row.addView(TextView(this).apply { text = "›"; textSize = 16f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
             row.addView(TextView(this).apply {
-                text = step?.leaf ?: "Kategoriler"
+                text = if (inCategories) step?.leaf ?: "Kategoriler" else if (step != null) folderTitle(step) else if (tree.single != null) "Telefon" else "Klasörler"
                 textSize = 15f
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(pad, 0, pad, 0)
@@ -314,7 +350,10 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(MaterialColors.getColor(this, if (last) com.google.android.material.R.attr.colorOnSurface else androidx.appcompat.R.attr.colorPrimary))
                 if (last) setTypeface(typeface, android.graphics.Typeface.BOLD) else {
                     setBackgroundResource(TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId)
-                    setOnClickListener { favorites = false; category = step; changePlace() }
+                    setOnClickListener {
+                        favorites = false
+                        if (inCategories) { category = step; changePlace() } else { folder = step; changePlace(rescan = false) }
+                    }
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
         }
@@ -366,13 +405,22 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         when {
             category != null || folder != null -> goUp()
+            picking && query.isEmpty() -> finish()
             favorites -> showFavorites(false)
             query.isNotEmpty() -> search.setText("")
             else -> super.onBackPressed()
         }
     }
 
-    private fun goUp() { favorites = false; category = category?.parentPath; folder = null; changePlace() }
+    private fun goUp() {
+        val inPhone = folder != null
+        favorites = false
+        category = category?.parentPath
+        folder = folder?.let(tree::up)
+        changePlace(rescan = !inPhone)
+    }
+
+    private fun folderTitle(path: String) = roots[File(path)] ?: folderName(File(path))
 
     private fun newCategory(parent: String? = null) = dialogs.create(parent) { category = it; changePlace() }
 
@@ -380,7 +428,7 @@ class MainActivity : AppCompatActivity() {
     private fun showLicenses() {
         val files = listOf("ZigZag yazı motoru: Apache 2.0" to "zigzag/LICENSE", "ZigZag: ek bildirimler" to "zigzag/NOTICE",
             "ZigZag: kullandığı kütüphaneler" to "zigzag/THIRD-PARTY-NOTICES.md") +
-            LetterFont.entries.map { "${it.family} fontu" to "fonts/${it.file.replace(".ttf", ".txt")}" }
+            Fonts.APP.map { "${it.title} fontu" to it.id.replace("uygulama", "fonts") + ".txt" }
         MaterialAlertDialogBuilder(this).setTitle("Lisanslar").setItems(files.map { it.first }.toTypedArray()) { _, i ->
             val lines = assets.open(files[i].second).bufferedReader().readLines()
             MaterialAlertDialogBuilder(this).setTitle(files[i].first).setPositiveButton("Tamam", null)
@@ -414,17 +462,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun folderName(dir: File) = when (dir.name) { "Download" -> "İndirilenler"; "Documents" -> "Belgeler"; else -> dir.name }
 
-    private fun phoneView(roots: Map<File, String>): List<Entry> {
-        if (favorites) return device
-        folder?.let { f -> return device.filter { File(it.docId).parent == f } }
-        if (!prefs.folders) return device
-        return device.groupBy { File(it.docId).parentFile!! }.map { (dir, list) ->
-            Entry(if (dir in roots) "Ana klasör" else folderName(dir), dir.path, Uri.EMPTY, true, 0, list.maxOf { it.modified }).also { e ->
-                e.note = "${list.size} desen"
-                e.place = roots[dir] ?: roots.entries.firstOrNull { dir.startsWith(it.key) }
-                    ?.let { (root, label) -> listOf(label, dir.parentFile!!.relativeTo(root).path).filter { it.isNotEmpty() }.joinToString("/") }
+    /** Bu klasörün altındaki (alt klasörler dahil) desenler */
+    private fun under(dir: String?) = if (dir == null) device else device.filter { it.docId.startsWith("$dir/") }
+
+    private fun phoneView(): List<Entry> {
+        if (!inTree) return device
+        val here = folder ?: tree.single
+        return tree.folders(folder).map { dir ->
+            val inside = tree.folders(tree.enter(dir)).size
+            Entry(folderTitle(dir), dir, Uri.EMPTY, true, 0, under(dir).maxOf { it.modified }).also { e ->
+                e.note = listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, "${tree.total(dir)} desen").joinToString(" · ")
             }
-        }
+        } + device.filter { it.docId.substringBeforeLast('/') == here }
     }
 
     // ---------- Kategoriler ve yedek ----------
@@ -543,17 +592,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun deleteFolders(dirs: List<File>) {
-        val count = device.count { File(it.docId).parentFile in dirs }
-        val others = dirs.count { FileOps.others(it) > 0 }
-        val what = if (dirs.size == 1) "Bu klasördeki $count desen" else "${dirs.size} klasördeki $count desen"
+        val inside = tree.below(dirs.map { it.path }).map(::File)
+        val count = dirs.sumOf { tree.total(it.path) }
+        val subs = inside.size - dirs.size
+        val what = (if (dirs.size == 1) "\"${folderTitle(dirs[0].path)}\" klasöründeki" else "${dirs.size} klasördeki") + (if (subs > 0) " ve $subs alt klasöründeki" else "") + " $count desen"
         confirm("$what telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz. Kategorilere eklediğiniz kopyalar durur." +
-            if (others > 0) "\n\nDesen olmayan dosyalar ve alt klasörler silinmez; bunları içeren klasörler de yerinde kalır." else "", "Sil") {
+            "\n\nDesen olmayan dosyalar silinmez; bunları içeren klasörler de yerinde kalır.", "Sil") {
             val roots = Device.roots(this).keys
             inBackground {
                 // Telefonun kendi klasörleri (Download gibi) ve uygulama klasörleri boşalsa da kalsın
-                dirs.flatMap { d -> FileOps.deleteFolder(d, d in roots || roots.any { d.parentFile == it && d.name in SYSTEM_DIRS || d.startsWith(File(it, "Android")) }) }
+                inside.flatMap { d -> FileOps.deleteFolder(d, d in roots || roots.any { d.parentFile == it && d.name in SYSTEM_DIRS || d.startsWith(File(it, "Android")) }) }
             }
-            folder = null
+            if (dirs.any { it.path == folder }) folder = tree.up(folder!!)
         }
     }
 
@@ -571,15 +621,12 @@ class MainActivity : AppCompatActivity() {
         tab = if (dir != null) Tab.PHONE else Tab.CATEGORIES
         prefs.tab = tab
         category = c
-        val nested = dir != null && dir.listFiles().orEmpty().any { it.isDirectory }
         favorites = false
-        folder = if (nested) null else dir?.path
+        folder = dir?.path
         if (dir != null) prefs.folders = true
         // Seçili sekmeyi dinleyiciyi çağırmadan işaretle
         findViewById<BottomNavigationView>(R.id.tabs).menu.findItem(TABS.entries.first { it.value == tab }.key).isChecked = true
         changePlace()
-        // Alt klasörler varsa hepsi bir arada görünsün: klasör listesini bu klasörle süz
-        if (nested) search.setText(dir!!.name)
     }
 
     private fun removeDesigns(c: String, names: List<String>) = confirm(
@@ -601,7 +648,12 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
         when {
             e.isDir && inCategories -> { favorites = false; category = e.docId; changePlace() }
-            e.isDir -> { folder = e.docId; changePlace() }
+            e.isDir -> { folder = tree.enter(e.docId); changePlace(rescan = false) }
+            picking -> if (Formats.isReadable(e.name)) {
+                scrolls[place] = grid.firstVisiblePosition to ((grid.getChildAt(0)?.top ?: 0) - grid.paddingTop)
+                lastPick = Triple(folder, category, HashMap(scrolls))
+                setResult(RESULT_OK, Intent().putExtra(DetailActivity.EXTRA_URI, e.uri.toString()).putExtra(DetailActivity.EXTRA_NAME, e.name)); finish()
+            } else message("Bu formatın önizlemesi olmadığı için kasnağa eklenemiyor.")
             else -> startActivity(
                 Intent(this, DetailActivity::class.java)
                     .putExtra(DetailActivity.EXTRA_URI, e.uri.toString())
@@ -619,6 +671,7 @@ class MainActivity : AppCompatActivity() {
 
     private val selectionListener = object : AbsListView.MultiChoiceModeListener {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            if (picking) return false
             selection = mode
             dirs = null
             return true
@@ -684,7 +737,8 @@ class MainActivity : AppCompatActivity() {
     // ---------- Menü ----------
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (tab == Tab.BACKUP) return true
+        if (tab == Tab.BACKUP || picking) return true
+        menu.add(0, MENU_COMPOSE, 0, "Yazı yaz, desen birleştir").setIcon(R.drawable.ic_text).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         if (category != null) {
             menu.add(0, MENU_RENAME, 1, "Adını değiştir")
             menu.add(0, MENU_MOVE, 1, "Kategoriyi taşı")
@@ -712,7 +766,8 @@ class MainActivity : AppCompatActivity() {
             MENU_REFRESH -> load()
             MENU_LICENSES -> showLicenses()
             MENU_DUPLICATES -> startActivity(Intent(this, DuplicatesActivity::class.java))
-            android.R.id.home -> goUp()
+            android.R.id.home -> if (picking && category == null && folder == null) finish() else goUp()
+            MENU_COMPOSE -> startActivity(Intent(this, LettersActivity::class.java).putExtra(DetailActivity.EXTRA_CATEGORY, category))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {
                 item.isChecked = true
                 prefs.fabric = Fabric.entries[id - MENU_FABRIC]
@@ -769,7 +824,13 @@ class MainActivity : AppCompatActivity() {
                 if (token != loadToken || isDestroyed) return@runOnUiThread
                 if (last) progress.visibility = View.INVISIBLE
                 val same = phone && list.isNotEmpty() && list.map { it.key } == device.map { it.key }
-                if (phone) { if (!same) device = list; all = phoneView(roots) } else all = list
+                if (phone) {
+                    this.roots = roots
+                    if (!same) device = list
+                    tree = FolderTree(device.map { it.docId }, roots.keys.map { it.path })
+                    all = phoneView()
+                    showPath()
+                } else all = list
                 refresh()
                 if (last || !same) Library.index(this, if (phone) device else list) { left ->
                     indexing = left
@@ -805,7 +866,9 @@ class MainActivity : AppCompatActivity() {
             Sort.STITCHES -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.stitches ?: Int.MAX_VALUE }.then(byName)
         }
         val notes = Drive.notes(this)
-        val items = all.filter { e ->
+        // Klasörde arama alt klasörlere de bakar
+        val source = if (inTree && query.isNotEmpty()) all.filter { it.isDir } + under(folder) else all
+        val items = source.filter { e ->
             (!favorites || notes.get(e.md5)?.star == true) &&
                 (query.isEmpty() || plain(e.name).contains(plain(query)) ||
                 notes.get(e.md5)?.let { plain(it.text).contains(plain(query)) } == true ||
@@ -819,9 +882,10 @@ class MainActivity : AppCompatActivity() {
             items.sortedWith(compareBy<Entry> { !it.isDir }.then(byName))
         }
         adapter.notifyDataSetChanged()
+        scrollTo?.takeIf { shown.isNotEmpty() }?.let { (at, top) -> grid.setSelectionFromTop(at.coerceAtMost(shown.lastIndex), top); scrollTo = null }
 
         val designs = shown.count { !it.isDir }
-        val total = all.count { !it.isDir }
+        val total = source.count { !it.isDir }
         val scanning = progress.visibility == View.VISIBLE
         val denied = tab == Tab.PHONE && !Device.allowed(this)
         val inFolders = tab == Tab.PHONE && prefs.folders && folder == null && !favorites
@@ -832,7 +896,8 @@ class MainActivity : AppCompatActivity() {
             else {
                 val inside = all.size - total
                 if (inside > 0) append("$inside alt klasör, ")
-                append(if (designs == total) "$total desen" else "$designs / $total desen")
+                if (inside > 0 && inTree && query.isEmpty() && prefs.filter == null) append("${under(folder).size} desen")
+                else append(if (designs == total) "$total desen" else "$designs / $total desen")
             }
             if (inCategories && driveText.isNotEmpty()) append("  ·  $driveText")
             if (scanning && tab == Tab.PHONE) append("  ·  aranıyor…")
@@ -847,6 +912,7 @@ class MainActivity : AppCompatActivity() {
             all.isEmpty() && inCategories && category == null -> showEmpty(
                 "Henüz kategori yok.\n\nBir kategori oluşturun, sonra Telefon sekmesinde desenlere basılı tutup \"Kategoriye ekle\" deyin.")
             all.isEmpty() && inCategories -> showEmpty("Bu kategori boş.\n\n\"Ekle\" düğmesiyle desen ya da alt klasör ekleyin.")
+            all.isEmpty() && folder != null -> showEmpty("Bu klasörde desen yok.")
             all.isEmpty() -> showEmpty("Bu telefonda nakış deseni bulunamadı.\n\nVP3, PES, DST, JEF, HUS, EXP ve makinenizin açtığı diğer dosyalar " +
                 "indirildiğinde burada görünür.", "Yeniden ara") { load() }
             shown.isEmpty() && favorites && query.isEmpty() && prefs.filter == null ->
