@@ -1,0 +1,28 @@
+<!DOCTYPE html><meta charset="utf-8"><title>ZigZag</title>
+<script type="module">
+// ZigZag'in saten yazı motoru (github.com/simpsoka/zigzag, Apache 2.0); bkz. Letters.kt
+import init, { Studio, add_font } from './zigzag_editor.js';
+const fonts = new Set();
+let studio;
+window.sew = async (id, q) => {
+  try {
+    if (!fonts.has(q.file)) {
+      add_font(new Uint8Array(await (await fetch('../fonts/' + q.file)).arrayBuffer()));
+      fonts.add(q.file);
+    }
+    studio.clear();
+    // Dosya hep (0,0)'dan başlar; yazı uzakta durunca oradan ilk harfe gidiş dikiş değil atlama olur
+    studio.add_text(q.text, q.font, q.size, 'satin', '#000000', 500, 0);
+    const notes = JSON.parse(studio.plan()).issues.map(i => i.message).join('\n');
+    const bytes = studio.export('vp3');
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    Out.done(id, btoa(s), notes);
+  } catch (e) { Out.failed(id, String(e && e.message || e)); }
+};
+init({ module_or_path: 'zigzag_editor_bg.wasm' }).then(() => {
+  studio = new Studio();
+  studio.set_settings(JSON.stringify({ hoop: [360, 350] }));
+  Out.ready();
+}).catch(e => Out.failed(-1, String(e && e.message || e)));
+</script>

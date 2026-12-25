@@ -393,7 +393,7 @@ object Formats {
             val catalog = r.utf8(r.u16be())
             val description = r.utf8(r.u16be())
             val brand = r.utf8(r.u16be())
-            thread = ThreadInfo(rgb, threadLabel(brand, catalog, description))
+            thread = ThreadInfo(rgb, threadLabel(brand, catalog, description), Vp3Names(catalog, description, brand))
             r.skip(15)
             if (r.u24be() != 0x0AF600) return -1
         } catch (e: EOFException) {
@@ -404,18 +404,20 @@ object Formats {
         b.moveAbs(sx, sy)
         // Renk değişimi ya da kesmeden sonraki ilk uzun hareket atlamadır; diğerleri gerçek uzun dikiştir
         var cut = true
+        var trimmed = false // kesmeden sonra kısa hareket de atlamadır: iplik kesik
         while (r.pos < end - 1) {
             val b0 = r.u8(); val b1 = r.u8()
             if (b0 != 0x80) {
-                b.stitch(b0.toByte().toInt(), b1.toByte().toInt())
-                cut = false
+                val x = b0.toByte().toInt(); val y = b1.toByte().toInt()
+                if (trimmed) { b.trim(); b.move(x, y) } else b.stitch(x, y)
+                cut = false; trimmed = false
             } else if (b1 == 1) {
                 if (r.pos + 4 > end) break
                 val x = r.s16be(); val y = r.s16be()
                 if (cut) { b.trim(); b.move(x, y) } else b.stitch(x, y)
-                cut = false
+                cut = false; trimmed = false
                 r.pos += 2 // 80 02
-            } else if (b1 == 3) cut = true
+            } else if (b1 == 3) { cut = true; trimmed = true }
         }
         return end
     }

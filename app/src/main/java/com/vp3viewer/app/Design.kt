@@ -4,7 +4,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /** İplik bilgisi. rgb = 0xRRGGBB, label = dosyada yazan marka/kod/ad (yoksa boş). */
-class ThreadInfo(val rgb: Int, val label: String = "")
+class ThreadInfo(val rgb: Int, val label: String = "", val vp3: Vp3Names? = null)
+
+/** VP3'te üç ayrı alanda yazan iplik bilgisi; yeniden kaydederken olduğu gibi korunur. */
+class Vp3Names(val catalog: String, val description: String, val brand: String)
 
 /**
  * Tek renkli dikiş bloğu. Noktalar 0.1 mm biriminde mutlak konumlardır (y aşağı doğru artar).

@@ -42,7 +42,7 @@ class Info(val w: Float, val h: Float, val stitches: Int, val colors: Int) {
 /** Desen okuma, küçük resim üretimi ve telefonda kalıcı önbellek. */
 object Library {
     private const val THUMB = 400
-    private const val VERSION = "v3"          // çizim ya da okuyucu değişince artırılır
+    private const val VERSION = "v4"          // çizim ya da okuyucu değişince artırılır
     private const val MAX_FILE = 32 * 1024 * 1024
     private const val MAX_CACHE = 200L * 1024 * 1024
 

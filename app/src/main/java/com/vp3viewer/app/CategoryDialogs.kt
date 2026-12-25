@@ -35,6 +35,11 @@ class CategoryDialogs(private val activity: Activity) {
         }
     }
 
+    /** Yeni VP3 dosyasının adını sorar; [done] uzantılı adı alır. */
+    fun askFileName(start: String, done: (String) -> Unit) = ask("Yeni desenin adı", start, "", ".vp3", { n ->
+        try { FileOps.renamed(File(activity.cacheDir, "x.vp3"), n); null } catch (e: Exception) { e.message }
+    }) { done("$it.vp3") }
+
     private fun ask(title: String, current: String?, example: String, suffix: String, check: (String) -> String?, done: (String) -> Unit) {
         val input = EditText(activity).apply {
             setText(current); setSelection(text.length); isSingleLine = true; hint = example

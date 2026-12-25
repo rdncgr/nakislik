@@ -157,6 +157,10 @@ class DetailActivity : AppCompatActivity() {
                 .setSingleChoiceItems(hoops.toTypedArray(), 1 + (view.hoop?.ordinal ?: -1)) { w, i -> choose(i); w.dismiss() }.show()
         }
         findViewById<View>(R.id.design_chips).visibility = View.VISIBLE
+        findViewById<Chip>(R.id.letters).setOnClickListener {
+            startActivity(Intent(this, LettersActivity::class.java).putExtra(EXTRA_URI, uri.toString())
+                .putExtra(EXTRA_NAME, name).putExtra(EXTRA_CATEGORY, category))
+        }
         findViewById<Chip>(R.id.watch).setOnClickListener { if (player == null) startPlayer(d) else stopPlayer() }
 
         val list = findViewById<LinearLayout>(R.id.colors)

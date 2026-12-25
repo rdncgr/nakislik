@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_DUPLICATES = 16
         const val MENU_MACHINE = 17
         const val MENU_MOVE = 18
+        const val MENU_LICENSES = 19
         const val MENU_FABRIC = 300
         val TR = Locale("tr")
         val SYSTEM_DIRS = setOf("Download", "Documents", "Pictures", "DCIM", "Movies", "Music", "Android")
@@ -375,6 +376,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun newCategory(parent: String? = null) = dialogs.create(parent) { category = it; changePlace() }
 
+    /** Uygulamada kullanılan yazı motoru ve fontların lisans metinleri */
+    private fun showLicenses() {
+        val files = listOf("ZigZag yazı motoru: Apache 2.0" to "zigzag/LICENSE", "ZigZag: ek bildirimler" to "zigzag/NOTICE",
+            "ZigZag: kullandığı kütüphaneler" to "zigzag/THIRD-PARTY-NOTICES.md") +
+            LetterFont.entries.map { "${it.family} fontu" to "fonts/${it.file.replace(".ttf", ".txt")}" }
+        MaterialAlertDialogBuilder(this).setTitle("Lisanslar").setItems(files.map { it.first }.toTypedArray()) { _, i ->
+            val lines = assets.open(files[i].second).bufferedReader().readLines()
+            MaterialAlertDialogBuilder(this).setTitle(files[i].first).setPositiveButton("Tamam", null)
+                .setAdapter(object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, lines) {
+                    override fun isEnabled(position: Int) = false
+                    override fun getView(position: Int, v: View?, parent: android.view.ViewGroup) =
+                        (super.getView(position, v, parent) as TextView).apply { textSize = 12f; minHeight = 0; setPadding(paddingLeft, 2, paddingRight, 2) }
+                }, null).show()
+        }.setPositiveButton("Kapat", null).show()
+    }
+
     /** Kategorinin içindeki "Ekle" düğmesi */
     private fun addHere() {
         MaterialAlertDialogBuilder(this).setTitle("Ne eklensin?")
@@ -679,6 +696,7 @@ class MainActivity : AppCompatActivity() {
         fabrics.setGroupCheckable(3, true, true)
         if (tab == Tab.PHONE && Device.allowed(this)) menu.add(0, MENU_DUPLICATES, 3, "Aynı desenleri bul")
         menu.add(0, MENU_REFRESH, 5, "Yenile")
+        menu.add(0, MENU_LICENSES, 6, "Lisanslar")
         return true
     }
 
@@ -692,6 +710,7 @@ class MainActivity : AppCompatActivity() {
             MENU_DELETE -> category?.let { deleteCategories(listOf(it)) }
             MENU_DELETE_FOLDER -> folder?.let { deleteFolders(listOf(File(it))) }
             MENU_REFRESH -> load()
+            MENU_LICENSES -> showLicenses()
             MENU_DUPLICATES -> startActivity(Intent(this, DuplicatesActivity::class.java))
             android.R.id.home -> goUp()
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {

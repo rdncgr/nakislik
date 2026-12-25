@@ -17,6 +17,7 @@ PFAFF creative expression 750'nin açtığı nakış dosyalarını galeri gibi g
 - Aynı desenleri bulma: içeriği birebir aynı dosyaları gösterir, fazla kopyaları siler (her desenden en az biri kalır)
 - Dikiş sırasını oynatma ve tahminî dikim süresi (dakikada ortalama 650 dikiş, renk değişimi başına 1,5 dakika)
 - Kategorilerde iç içe alt klasörler, yol satırıyla gezinme, taşıma; Drive yedeği aynı ağacı korur
+- Yazı ekle: desenin üstüne saten yazı katmanları (8 font, Türkçe harfler), taşıma, döndürme, boy, renk ve sıra; sonuç yeni bir VP3 olarak kaydedilir, asıl desen değişmez
 - Makineye gönder (WiFi): CREATIVATE Vault sitesini uygulama içinde açar, sayfa dosya isteyince seçili desenleri verir; girişi ve göndermeyi kullanıcı yapar (hizmetin koşulları otomatik erişimi yasaklar)
 - Silme: seçilen desenler ya da klasördeki desenler telefondan silinir (desen olmayan dosyalara dokunmaz)
 - Aç: tek bir desen ya da ZIP, RAR (RAR5 dahil), 7z arşivi; arşivdeki desenler klasöre veya kategoriye ayıklanır (şifreli arşivler açılmaz). WhatsApp'ta arşive dokununca da önerilir
@@ -54,4 +55,10 @@ Beklenen sonuçlar `py -X utf8 tools/make_fixtures.py` ile pyembroidery'den üre
 - `MainActivity.kt` — Telefon, Kategoriler ve Yedek sekmeleri; `DetailActivity.kt` — büyük önizleme
 
 Format bilgisi ve paletler [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT) projesinden uyarlanmıştır.
+Yazıları satene [ZigZag](https://github.com/simpsoka/zigzag) 0.1.28'in motoru çevirir (Apache 2.0, npm paketi `zigzag-embroidery`,
+`app/src/main/assets/zigzag`). Motor görünmeyen bir WebView'de internetsiz çalışır (`Letters.kt`), Chrome 96 ya da üstünü ister.
+ZigZag'in StitchLetter modeli ayrı lisanslıdır ve uygulamada **yoktur**. VP3 yazıcısı (`Vp3Writer.kt`) pyembroidery (MIT) ve
+ZigZag'in dosya düzenini izler. Fontların lisansları (OFL 1.1, Yellowtail Apache 2.0) `app/src/main/assets/fonts` içindedir;
+hepsi uygulamada menüden "Lisanslar" ile okunur.
+
 Arşivler [libarchive-android](https://github.com/zhanghai/libarchive-android) (Apache 2.0) ile okunur.
