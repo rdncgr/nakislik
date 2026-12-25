@@ -93,14 +93,18 @@ class MainActivity : AppCompatActivity() {
     private var tree = FolderTree(emptyList(), "")
     /** Takılı USB bellek ve SD kartların klasörleri */
     private val drives get() = roots.keys.map { it.path } - tree.main
+    /** Bellekte açılmış klasörlerin içi: geri dönünce beklemeden gösterilir */
+    private val opened = HashMap<String, List<Entry>>()
     /** Takılı ama okunamayan bellekler */
     private var unreadable: Map<String, String> = emptyMap()
     /** USB bellek takılınca ya da çıkarılınca liste kendiliğinden yenilenir */
     private val plugged = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (tab != Tab.PHONE || !Device.allowed(this@MainActivity)) return
+            Device.forgetDrives()
+            opened.clear()
+            if (left || tab != Tab.PHONE || !Device.allowed(this@MainActivity)) return
             selection?.finish()
-            load()
+            load(false)
         }
     }
     /** Telefon sekmesinde klasör ağacında mı geziliyor */
@@ -195,6 +199,11 @@ class MainActivity : AppCompatActivity() {
             if (tab == Tab.PHONE) folder = f else category = c?.takeIf { it in store.list() }
             scrolls.putAll(at)
         }
+        ContextCompat.registerReceiver(this, plugged, IntentFilter().apply {
+            for (a in listOf(Intent.ACTION_MEDIA_MOUNTED, Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_REMOVED,
+                Intent.ACTION_MEDIA_BAD_REMOVAL, Intent.ACTION_MEDIA_UNMOUNTABLE)) addAction(a)
+            addDataScheme("file")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         status = findViewById(R.id.status)
@@ -261,18 +270,18 @@ class MainActivity : AppCompatActivity() {
         if (prefs.fabric != fabric) settingsChanged() // önizleme ekranında değişmiş olabilir
         Drive.listener = ::updateDrive
         updateDrive()
-        ContextCompat.registerReceiver(this, plugged, IntentFilter().apply {
-            for (a in listOf(Intent.ACTION_MEDIA_MOUNTED, Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_REMOVED,
-                Intent.ACTION_MEDIA_BAD_REMOVAL, Intent.ACTION_MEDIA_UNMOUNTABLE)) addAction(a)
-            addDataScheme("file")
-        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(plugged)
+        super.onDestroy()
     }
 
     private var left = false
     override fun onResume() {
         super.onResume()
         // İzin verilmiş ya da WhatsApp yeni bir dosya indirmiş olabilir
-        if (left && tab != Tab.BACKUP && selection == null) load()
+        if (left && tab != Tab.BACKUP && selection == null) load(false)
         left = false
     }
 
@@ -283,7 +292,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        unregisterReceiver(plugged)
         Drive.listener = null
     }
 
@@ -340,10 +348,11 @@ class MainActivity : AppCompatActivity() {
         invalidateOptionsMenu()
         updateChips()
         showPath()
-        if (tab == Tab.PHONE && device.isNotEmpty() && Device.allowed(this)) {
+        if (tab == Tab.PHONE && roots.isNotEmpty() && Device.allowed(this)) {
             // Eldeki listeyle hemen göster; yalnızca klasör değişince telefon yeniden taranmaz
             all = phoneView()
             refresh()
+            openDrive()
             if (rescan) load()
             return
         }
@@ -420,7 +429,7 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
-    private fun optionChanged() { updateChips(); refresh(); Drive.schedule(this) }
+    private fun optionChanged() { updateChips(); refresh(); index(); Drive.schedule(this) }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -489,15 +498,52 @@ class MainActivity : AppCompatActivity() {
     /** Bu klasörün altındaki (alt klasörler dahil) desenler */
     private fun under(dir: String?) = if (dir == null) device else device.filter { it.docId.startsWith("$dir/") }
 
+    private fun folderEntry(dir: String): Entry {
+        val inside = tree.folders(tree.enter(dir)).size
+        val count = tree.total(dir)
+        // Bellek sayılırken de klasörler açılabilir
+        val counting = tree.drive(dir)?.let { !Device.isScanned(it) } == true
+        return Entry(folderTitle(dir), dir, Uri.EMPTY, true, 0, tree.modified(dir)).also { e ->
+            e.note = if (counting) (if (count > 0) "$count desen…" else "Sayılıyor…")
+                else listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, if (count == 0) "Desen yok" else "$count desen").joinToString(" · ")
+        }
+    }
+
+    /** Takılı bellekte gezerken yalnızca açılan klasörü okur; bütün belleğin taranması beklenmez. */
+    private fun openDrive() {
+        val dir = folder ?: return
+        if (!inTree || tree.drive(dir) == null) return
+        thread {
+            val list = Device.list(this, File(dir)) ?: emptyList()
+            namePlaces(list.filter { !it.isDir }, roots)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                opened[dir] = list
+                if (folder == dir && inTree && selection == null) { all = phoneView(); refresh(); index() }
+            }
+        }
+    }
+
+    /** Boyut ve dikiş bilgisini arka planda çıkarır. Bellekteki desenler ancak sıralama ya da filtre isterse okunur: USB yavaştır. */
+    private fun index() {
+        if (tab != Tab.PHONE) return
+        val needed = favorites || prefs.filter != null || prefs.sort == Sort.SIZE || prefs.sort == Sort.STITCHES
+        val list = if (inTree && tree.drive(folder) != null) (if (needed) all.filter { !it.isDir } else emptyList()) + device.filter { tree.drive(it.docId) == null }
+            else device.filter { tree.drive(it.docId) == null } + if (needed) device.filter { tree.drive(it.docId) != null } else emptyList()
+        startIndex(list)
+    }
+
+    private fun startIndex(list: List<Entry>) = Library.index(this, list) { left ->
+        indexing = left
+        if (!isDestroyed) refresh()
+    }
+
     private fun phoneView(): List<Entry> {
         if (!inTree) return device
         val here = folder ?: tree.main
-        return tree.folders(folder).map { dir ->
-            val inside = tree.folders(tree.enter(dir)).size
-            Entry(folderTitle(dir), dir, Uri.EMPTY, true, 0, under(dir).maxOfOrNull { it.modified } ?: 0).also { e ->
-                e.note = listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, tree.total(dir).let { if (it == 0) "Desen yok" else "$it desen" }).joinToString(" · ")
-            }
-        } + (if (folder == null) unreadable.keys.toList() else emptyList()).map { Entry(it, it, Uri.EMPTY, true, 0, 0).apply { note = "Okunamıyor" } } + device.filter { it.docId.substringBeforeLast('/') == here }
+        val drive = tree.drive(folder)
+        if (drive != null) opened[here]?.let { list -> return list.map { if (it.isDir) folderEntry(it.docId) else it } }
+        return tree.folders(folder).map(::folderEntry) + (if (folder == null) unreadable.keys.toList() else emptyList()).map { Entry(it, it, Uri.EMPTY, true, 0, 0).apply { note = "Okunamıyor" } } + device.filter { it.docId.substringBeforeLast('/') == here }
     }
 
     // ---------- Kategoriler ve yedek ----------
@@ -616,6 +662,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun deleteFolders(dirs: List<File>) {
+        val drive = dirs.firstNotNullOfOrNull { tree.drive(it.path) } ?: return deleteFolders(dirs, tree)
+        // Bellek henüz sayılmamış ya da içi değişmiş olabilir: silmeden önce bu klasörlere yeniden bak
+        progress.visibility = View.VISIBLE
+        thread {
+            val now = FolderTree(DeviceScanner(dirs).scan().map { it.path }, tree.main, listOf(drive))
+            runOnUiThread { if (!isDestroyed) { progress.visibility = View.INVISIBLE; deleteFolders(dirs, now) } }
+        }
+    }
+
+    private fun deleteFolders(dirs: List<File>, tree: FolderTree) {
         val inside = tree.below(dirs.map { it.path }).map(::File)
         val count = dirs.sumOf { tree.total(it.path) }
         if (count == 0) { message("Burada silinecek desen yok."); return }
@@ -628,6 +684,7 @@ class MainActivity : AppCompatActivity() {
                 // Telefonun kendi klasörleri (Download gibi) ve uygulama klasörleri boşalsa da kalsın
                 inside.flatMap { d -> FileOps.deleteFolder(d, d in roots || roots.any { d.parentFile == it && d.name in SYSTEM_DIRS || d.startsWith(File(it, "Android")) }) }
             }
+            opened.clear()
             if (dirs.any { it.path == folder }) folder = tree.up(folder!!)
         }
     }
@@ -834,7 +891,8 @@ class MainActivity : AppCompatActivity() {
         load()
     }
 
-    private fun load() {
+    /** @param drives false ise takıldığından beri taranmış belleklere yeniden bakılmaz */
+    private fun load(drives: Boolean = true) {
         val token = ++loadToken
         if (tab == Tab.BACKUP) { updateDrive(); return }
         val phone = tab == Tab.PHONE
@@ -847,34 +905,38 @@ class MainActivity : AppCompatActivity() {
         progress.visibility = View.VISIBLE
         var blocked = emptyMap<String, String>()
         thread {
-            fun show(list: List<Entry>, roots: Map<File, String>, last: Boolean) = runOnUiThread {
+            fun show(list: List<Entry>, roots: Map<File, String>, last: Boolean) {
+              val shown = device
+              val same = phone && list.size == shown.size && list.indices.all { list[it].docId == shown[it].docId && list[it].size == shown[it].size && list[it].modified == shown[it].modified }
+              val newTree = if (phone) roots.keys.map { it.path }.let { r -> FolderTree(list.map { it.docId }, r.first(), r.drop(1), list.map { it.modified }) } else null
+              runOnUiThread {
                 if (token != loadToken || isDestroyed) return@runOnUiThread
                 if (last) progress.visibility = View.INVISIBLE
-                val same = phone && list.isNotEmpty() && list.map { it.key } == device.map { it.key }
                 if (phone) {
                     this.roots = roots
                     if (!same) device = list
                     unreadable = blocked
-                    tree = roots.keys.map { it.path }.let { FolderTree(device.map { it.docId }, it.first(), it.drop(1)) }
+                    tree = newTree!!
                     // İçinde gezilen bellek çıkarıldı
                     if (folder != null && roots.keys.none { File(folder!!).startsWith(it) }) { folder = null; changePlace(rescan = false) }
                     all = phoneView()
                     showPath()
                 } else all = list
                 refresh()
-                if (last || !same) Library.index(this, if (phone) device else list) { left ->
-                    indexing = left
-                    if (!isDestroyed) refresh()
-                }
+                if (phone && last) openDrive()
+                if (last || !same) { if (phone) index() else startIndex(list) }
                 if (last) updateDrive()
+              }
             }
             if (!phone) { show(listCategories(), emptyMap(), true); return@thread }
             val roots = Device.roots(this)
             blocked = Device.unreadable(this)
             val known = Device.present(Device.known(this), roots.keys)
             namePlaces(known, roots)
-            if (known.isNotEmpty()) show(known, roots, false)
-            val found = Device.scan(this)
+            // Takılı bellek taranmadan önce de görünsün ve açılabilsin
+            if (known.isNotEmpty() || roots.size > 1 || blocked.isNotEmpty()) show(known, roots, false)
+            val found = Device.scan(this, drives, { token != loadToken || isDestroyed }) { namePlaces(it, roots); show(it, roots, false) }
+            if (token != loadToken) return@thread
             namePlaces(found, roots)
             show(found, roots, true)
         }
@@ -898,7 +960,9 @@ class MainActivity : AppCompatActivity() {
         }
         // Önce takılı bellekler, sonra klasörler
         val usb = if (inTree) drives.toSet() + unreadable.keys else emptySet()
-        val first = compareBy<Entry>({ !it.isDir }, { it.docId !in usb })
+        // Sayılmış bellekte deseni olmayan klasörler sona kalır
+        val counted = inTree && tree.drive(folder)?.let(Device::isScanned) == true
+        val first = compareBy<Entry>({ !it.isDir }, { it.docId !in usb }, { counted && it.isDir && tree.total(it.docId) == 0 })
         val notes = Drive.notes(this)
         // Klasörde arama alt klasörlere de bakar
         val source = if (inTree && query.isNotEmpty()) all.filter { it.isDir } + under(folder) else all
@@ -921,6 +985,7 @@ class MainActivity : AppCompatActivity() {
         val designs = shown.count { !it.isDir }
         val total = source.count { !it.isDir }
         val scanning = progress.visibility == View.VISIBLE
+        val opening = inTree && tree.drive(folder) != null && folder !in opened
         val denied = tab == Tab.PHONE && !Device.allowed(this)
         val inFolders = tab == Tab.PHONE && prefs.folders && folder == null && !favorites
         for (id in listOf(R.id.search_bar, R.id.chips)) findViewById<View>(id).visibility = if (denied) View.GONE else View.VISIBLE
@@ -929,9 +994,15 @@ class MainActivity : AppCompatActivity() {
             else if (inFolders) append("${all.size} klasör, ${device.size} desen")
             else {
                 val inside = all.size - total
+                // Bellek sayılırken toplam henüz belli değildir
+                val counting = inTree && tree.drive(folder)?.let { !Device.isScanned(it) } == true
+                if (opening) append("Açılıyor…")
+                else if (counting && query.isEmpty() && prefs.filter == null) append(listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, "$total desen".takeIf { total > 0 }).joinToString(", "))
+                else {
                 if (inside > 0) append("$inside alt klasör, ")
-                if (inside > 0 && inTree && query.isEmpty() && prefs.filter == null) append("${under(folder).size} desen")
+                if (inside > 0 && inTree && query.isEmpty() && prefs.filter == null) append("${tree.total(folder!!)} desen")
                 else append(if (designs == total) "$total desen" else "$designs / $total desen")
+                }
             }
             if (inCategories && driveText.isNotEmpty()) append("  ·  $driveText")
             if (scanning && tab == Tab.PHONE) append("  ·  aranıyor…")
@@ -942,7 +1013,7 @@ class MainActivity : AppCompatActivity() {
                 "Açılan sayfada \"${getString(R.string.app_name)}\" için izni açıp geri dönün. Dosyalarınız siz istemedikçe hiçbir yere gönderilmez.", "İzin ver") {
                 Device.askPermission(this, REQ_STORAGE)
             }
-            all.isEmpty() && scanning -> empty.visibility = View.GONE
+            all.isEmpty() && (scanning && tree.drive(folder) == null || opening) -> empty.visibility = View.GONE
             all.isEmpty() && inCategories && category == null -> showEmpty(
                 "Henüz kategori yok.\n\nBir kategori oluşturun, sonra Telefon sekmesinde desenlere basılı tutup \"Kategoriye ekle\" deyin.")
             all.isEmpty() && inCategories -> showEmpty("Bu kategori boş.\n\n\"Ekle\" düğmesiyle desen ya da alt klasör ekleyin.")

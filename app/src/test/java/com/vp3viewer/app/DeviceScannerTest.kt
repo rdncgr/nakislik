@@ -17,8 +17,9 @@ class DeviceScannerTest {
         put("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents/wa.jef")
         put("Android/data/baska/files/gizli.vp3"); put("Android/obb/x/gizli.vp3")
         put(".cop/silinen.vp3"); put("Download/.trashed-1-eski.vp3")
+        put("set.vp3/ic.pes"); put("Foto.2024/f.vp3"); put("resim.jpg")
         val found = DeviceScanner(listOf(root, root, File(root, "olmayan"))).scan().map { it.name }.sorted()
-        assertEquals(listOf("gül.VP3", "kalp.pes", "kök.dst", "makine.vp4", "wa.jef"), found)
+        assertEquals(listOf("f.vp3", "gül.VP3", "ic.pes", "kalp.pes", "kök.dst", "makine.vp4", "wa.jef"), found)
     }
 
     @Test fun stops() {

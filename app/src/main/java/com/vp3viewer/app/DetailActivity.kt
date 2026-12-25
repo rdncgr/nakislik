@@ -310,6 +310,7 @@ class DetailActivity : AppCompatActivity() {
             .setMessage(if (c == null) "\"$name\" telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz." +
                 " Kategorilere eklediğiniz kopyalar durur." else "\"$name\" \"${c.leaf}\" kategorisinden çıkarılsın mı?")
             .setPositiveButton(if (c == null) "Sil" else "Çıkar") { _, _ ->
+                Device.forgetDrives()
                 val ok = if (c == null) File(uri.path!!).delete() else {
                     val store = Drive.store(this)
                     Drive.state(this).removed(store, c, name)
@@ -347,7 +348,7 @@ class DetailActivity : AppCompatActivity() {
             MENU_STAR -> note.let { saveNote(it?.star != true, it?.text.orEmpty()) }
             MENU_NOTE -> editNote()
             MENU_MACHINE -> ShareHelper(this).toMachine(listOf(uri to name))
-            MENU_RENAME -> CategoryDialogs(this).renameDesign(File(uri.path!!), category, ::renamed)
+            MENU_RENAME -> { Device.forgetDrives(); CategoryDialogs(this).renameDesign(File(uri.path!!), category, ::renamed) }
             MENU_ADD -> addToCategory()
             MENU_COPY -> copier.start(listOf(uri to name))
             in MENU_FABRIC until MENU_FABRIC + Fabric.entries.size -> {

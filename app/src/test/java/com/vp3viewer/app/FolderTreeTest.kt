@@ -29,7 +29,7 @@ class FolderTreeTest {
         val two = FolderTree(files + "$u/Pfaff/x.vp3" + "/storage/CIKMIS/y.vp3", s, listOf(u, "/storage/BOS"))
         // Boş bellek de görünür, çıkarılmış olan görünmez
         assertEquals(setOf(u, "/storage/BOS", "$s/Download", "$s/Android"), two.folders(null).toSet()); assertEquals(1, two.total(u)); assertEquals(0, two.total("/storage/CIKMIS"))
-        assertEquals("$u/Pfaff", two.enter(u)); assertNull(two.up("$u/Pfaff")); assertNull(two.up("$s/Download")); assertNull(two.up(u)); assertEquals(listOf(u, "$u/Pfaff"), two.steps("$u/Pfaff"))
+        assertEquals(u, two.enter(u)); assertEquals(u, two.up("$u/Pfaff")); assertEquals(u, two.drive("$u/Pfaff")); assertNull(two.drive("$s/Download")); assertNull(two.drive(null)); assertNull(two.up("$s/Download")); assertNull(two.up(u)); assertEquals(listOf(u, "$u/Pfaff"), two.steps("$u/Pfaff"))
         assertEquals("/storage/BOS", two.enter("/storage/BOS")); assertTrue(two.folders("/storage/BOS").isEmpty())
     }
 

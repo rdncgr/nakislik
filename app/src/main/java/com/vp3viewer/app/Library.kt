@@ -86,7 +86,10 @@ object Library {
 
     /** Dosyayı okuyup özetini saklar; bozuksa null döner. Geçici okuma hataları saklanmaz. */
     private fun open(c: Context, e: Entry): Design? = try {
-        readDesign(c, e.name, e.uri).also {
+        val bytes = readBytes(c, e.uri)
+        // Dosya zaten okundu; yıldız ve not için ikinci kez okunmasın
+        if (e.md5 == null) e.md5 = md5(bytes).also { try { File(dir(c), e.key + ".md5").writeText(it) } catch (_: IOException) {} }
+        Formats.read(e.name, bytes).also {
             saveInfo(c, e, Info(it.widthMm, it.heightMm, it.stitchCount, it.blocks.size))
         }
     } catch (x: FormatException) {
@@ -110,6 +113,7 @@ object Library {
             if (bmp == null) {
                 val file = File(dir(app), "$key.webp")
                 val known = cachedInfo(app, e)
+                if (e.md5 == null) try { File(dir(app), e.key + ".md5").takeIf { it.exists() }?.let { e.md5 = it.readText().takeIf { s -> s.length == 32 } } } catch (_: IOException) {}
                 if (known != null && file.exists()) bmp = BitmapFactory.decodeFile(file.path)
                 if (bmp == null && known?.ok != false) {
                     bmp = open(app, e)?.let { Renderer.thumbnail(it, THUMB, fabric) }

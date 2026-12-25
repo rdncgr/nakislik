@@ -5,25 +5,30 @@ package com.vp3viewer.app
  * Klasör null ise en üsttür: telefonun ana klasörleri ve yanlarında takılı bellekler (USB, SD kart).
  *
  * @param main telefonun kendi belleği
+ * @param times dosyaların tarihleri
  * @param drives takılı bellekler; içlerinde desen olmasa da listelenir
  */
-class FolderTree(files: List<String>, val main: String, private val drives: List<String> = emptyList()) {
+class FolderTree(files: List<String>, val main: String, private val drives: List<String> = emptyList(), times: List<Long> = emptyList()) {
     private val direct = HashSet<String>()
     private val totals = HashMap<String, Int>()
     private val inside = HashMap<String, LinkedHashSet<String>>()
     private val roots = drives + main
+    private val newest = HashMap<String, Long>()
 
     init {
-        for (f in files) {
+        for ((i, f) in files.withIndex()) {
+            val time = times.getOrElse(i) { 0 }
             var dir = f.substringBeforeLast('/')
             // Çıkarılmış bellekteki desenler
             val root = roots.filter { dir == it || dir.startsWith("$it/") }.maxByOrNull { it.length } ?: continue
             direct.add(dir)
             totals.merge(dir, 1, Int::plus)
+            newest.merge(dir, time, ::maxOf)
             while (dir != root) {
                 val parent = dir.substringBeforeLast('/')
                 inside.getOrPut(parent) { LinkedHashSet() }.add(dir)
                 totals.merge(parent, 1, Int::plus)
+                newest.merge(parent, time, ::maxOf)
                 dir = parent
             }
         }
@@ -32,6 +37,12 @@ class FolderTree(files: List<String>, val main: String, private val drives: List
     /** Alt klasörleriyle birlikte desen sayısı */
     fun total(dir: String) = totals[dir] ?: 0
 
+    /** Altındaki en yeni desenin tarihi */
+    fun modified(dir: String) = newest[dir] ?: 0
+
+    /** Klasörün bulunduğu takılı bellek; telefondaysa null */
+    fun drive(dir: String?) = drives.firstOrNull { dir == it || dir?.startsWith("$it/") == true }
+
     fun folders(dir: String?): List<String> = (if (dir == null) drives else emptyList()) + inside[dir ?: main].orEmpty()
 
     /** İçinde desen olmayan ve tek alt klasörü bulunan ara klasör ("Android/media/…" gibi) */
@@ -39,6 +50,8 @@ class FolderTree(files: List<String>, val main: String, private val drives: List
 
     /** Klasöre girer; ara klasörlerde durmadan ilk dolu ya da dallanan klasöre iner. */
     fun enter(dir: String): String {
+        // Belleğin içi dosya yöneticisi gibi adım adım gezilir
+        if (drive(dir) != null) return dir
         var d = dir
         while (passing(d)) d = inside[d]!!.first()
         return d
@@ -54,7 +67,7 @@ class FolderTree(files: List<String>, val main: String, private val drives: List
     /** Geri: [enter] ile atlanan ara klasörler geri çıkarken de atlanır. */
     fun up(dir: String): String? {
         var p = parent(dir)
-        while (p != null && passing(p)) p = parent(p)
+        while (p != null && drive(p) == null && passing(p)) p = parent(p)
         return p
     }
 
