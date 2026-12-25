@@ -12,6 +12,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -22,7 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * Kasnak ve üstündeki katmanlar. Seçili katman parmakla taşınır; köşesindeki tutamakla ya da iki parmakla
- * döndürülür ve boyutlandırılır. Boş yer sürüklenince görünüm kayar, iki parmakla yakınlaşır, çift dokununca
+ * döndürülür ve boyutlandırılır. Taşınırken öbür katmanlarla hizalanınca kılavuz çizgileri çıkar. Boş yer sürüklenince görünüm kayar, iki parmakla yakınlaşır, çift dokununca
  * eski yerine döner.
  */
 class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
@@ -137,6 +138,29 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
             c.drawBitmap(b.bitmap, m, paint)
         }
         layer(selected)?.takeIf { it.visible }?.let { drawFrame(c, it) }
+        if (mode == Mode.MOVE) drawGuides(c)
+    }
+
+    /** Hizalanan kenarların ve ortaların çizgileri; eşit boşluklarda ölçü de yazar */
+    private fun drawGuides(c: Canvas) {
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * dp; color = GUIDE }
+        for (g in guides) {
+            val p = floatArrayOf(g.x1, g.y1, g.x2, g.y2)
+            view.mapPoints(p)
+            c.drawLine(p[0], p[1], p[2], p[3], line)
+            if (g.gap <= 0) continue
+            // Uçlardaki kısa çizgiler ve ortadaki ölçü
+            val tick = 5 * dp
+            val upright = g.x1 == g.x2
+            for (i in 0..2 step 2) if (upright) c.drawLine(p[i] - tick, p[i + 1], p[i] + tick, p[i + 1], line) else c.drawLine(p[i], p[i + 1] - tick, p[i], p[i + 1] + tick, line)
+            val text = String.format(Locale("tr"), "%.1f mm", g.gap / 10)
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12 * dp; color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER }
+            val w = ink.measureText(text) / 2 + 6 * dp
+            val x = (p[0] + p[2]) / 2 + if (upright) w + 6 * dp else 0f
+            val y = (p[1] + p[3]) / 2 - if (upright) 0f else 16 * dp
+            c.drawRoundRect(x - w, y - 9 * dp, x + w, y + 9 * dp, 9 * dp, 9 * dp, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GUIDE })
+            c.drawText(text, x, y + 4 * dp, ink)
+        }
     }
 
     private fun drawHoop(c: Canvas, comp: Composition) {
@@ -150,12 +174,6 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         c.drawLine(r.centerX(), r.top, r.centerX(), r.bottom, line)
         c.drawLine(r.left, r.centerY(), r.right, r.centerY(), line)
         line.pathEffect = null
-        // Katman tam ortadayken orta çizgi belirginleşir
-        if (moving) layer(selected)?.let {
-            line.color = 0xFFE91E63.toInt()
-            if (it.x == 0f) c.drawLine(r.centerX(), r.top, r.centerX(), r.bottom, line)
-            if (it.y == 0f) c.drawLine(r.left, r.centerY(), r.right, r.centerY(), line)
-        }
         line.strokeWidth = 2.5f * dp
         line.color = if (inside) (0x90 shl 24) or ink else 0xFFE53935.toInt()
         c.drawRoundRect(r, 10 * dp, 10 * dp, line)
@@ -182,7 +200,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     private fun bounds(l: Layer): RectF? {
         val (w, h) = half(l) ?: return null
         val r = RectF(-w, -h, w, h)
-        if (!moving && l.angle.mod(90f) != 0f) stitches(l)?.let { (d, _) ->
+        if (mode != Mode.HANDLE && mode != Mode.PINCH_LAYER && l.angle.mod(90f) != 0f) stitches(l)?.let { (d, _) ->
             val p = exact[l.id]?.takeIf { it.first === d && it.second == l.angle to l.size } ?: Composer.place(d, l.copy(x = 0f, y = 0f))
                 .let { Triple(d, l.angle to l.size, RectF(it.minX, it.minY, it.maxX, it.maxY)) }.also { exact[l.id] = it }
             return RectF(p.third).apply { offset(l.x * 10, l.y * 10) }
@@ -223,6 +241,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     private var startSpan = 1f; private var startTurn = 0f
     private var dragged = false
     private var snapped = false
+    private var guides = emptyList<Guides.Line>()
     private var lastTap = 0L
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -255,7 +274,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         parent.requestDisallowInterceptTouchEvent(true)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; dragged = false
+                downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; dragged = false; guides = emptyList(); snapped = false
                 val handle = onHandle(e.x, e.y)
                 val top = if (handle) layer(selected) else at(e.x, e.y)
                 hit = top?.id ?: -1
@@ -298,6 +317,8 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         return true
     }
 
+    private fun box(r: RectF) = Guides.Box(r.left, r.top, r.right, r.bottom)
+
     private fun begin(dx: Float, dy: Float) {
         startSpan = max(hypot(dx, dy), 1f)
         startTurn = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
@@ -315,8 +336,14 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
             Mode.MOVE -> if (s != null) {
                 val k = 10 * scale()
                 val x = s.x + (e.x - downX) / k; val y = s.y + (e.y - downY) / k
-                val near = 6 * dp / k
-                change(s.copy(x = if (abs(x) < near) 0f else x, y = if (abs(y) < near) 0f else y), abs(x) < near || abs(y) < near)
+                val to = s.copy(x = x, y = y)
+                val snap = bounds(to)?.let { b ->
+                    Guides.snap(box(b), composition!!.layers.filter { it.visible && it.id != s.id }.mapNotNull(::bounds).map(::box), box(hoopRect()), 6 * dp / scale())
+                }
+                // Yeni bir hizaya oturunca titreşir
+                if (snap != null && snap.lines.isNotEmpty() && snap.lines.size != guides.size) snapped = false
+                guides = snap?.lines.orEmpty()
+                change(if (snap == null) to else to.copy(x = x + snap.dx / 10, y = y + snap.dy / 10), guides.isNotEmpty())
             }
             Mode.HANDLE -> if (s != null) center(s).let { turn(s, e.x - it[0], e.y - it[1]) }
             Mode.PINCH_LAYER -> if (s != null && e.pointerCount > 1) turn(s, e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
@@ -384,6 +411,7 @@ class ComposeView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     companion object {
         /** Yazıda mm, desende yüzde */
         fun range(l: Layer) = if (l.text == null) 25f..300f else 6f..120f
+        private const val GUIDE = 0xFFE91E63.toInt()
         private const val MAX_BITMAP = 2400f
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.vp3viewer.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "4.1.1"
+        versionCode = 14
+        versionName = "4.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
