@@ -3,9 +3,14 @@ package com.vp3viewer.app
 import android.app.Activity
 import android.net.Uri
 import android.text.InputType
+import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -20,7 +25,7 @@ class CategoryDialogs(private val activity: Activity) {
 
     /** @param parent kategorinin içinde duracağı üst kategori */
     fun askName(title: String, current: String?, parent: String?, done: (String) -> Unit) =
-        ask(title, current, "Örneğin: Çiçekler", "", { store.problemWith(it, current, parent) }, done)
+        ask(title, current, "Örneğin: Çiçekler", "", { store.problemWith(it, current, parent) }, done = done)
 
     /** Desenin adını sorup değiştirir; uzantı aynı kalır. @param category desen bir kategorideyse kategorinin adı */
     fun renameDesign(file: File, category: String?, done: (File) -> Unit) {
@@ -38,9 +43,12 @@ class CategoryDialogs(private val activity: Activity) {
     /** Yeni VP3 dosyasının adını sorar; [done] uzantılı adı alır. */
     fun askFileName(start: String, done: (String) -> Unit) = ask("Yeni desenin adı", start, "", ".vp3", { n ->
         try { FileOps.renamed(File(activity.cacheDir, "x.vp3"), n); null } catch (e: Exception) { e.message }
-    }) { done("$it.vp3") }
+    }) { name ->
+        // Sıradaki pencere, bu pencere ve klavye kapandıktan sonra açılsın; klavye listeyi sıkıştırmasın
+        activity.window.decorView.post { if (!activity.isDestroyed) done("$name.vp3") }
+    }
 
-    private fun ask(title: String, current: String?, example: String, suffix: String, check: (String) -> String?, done: (String) -> Unit) {
+    private fun ask(title: String, current: String?, example: String, suffix: String, check: (String) -> String?, below: View? = null, done: (String) -> Unit) {
         val input = EditText(activity).apply {
             setText(current); setSelection(text.length); isSingleLine = true; hint = example
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -48,9 +56,14 @@ class CategoryDialogs(private val activity: Activity) {
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
         val d = MaterialAlertDialogBuilder(activity).setTitle(title)
             .setView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad / 2, pad, 0)
-                addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                if (suffix.isNotEmpty()) addView(TextView(activity).apply { text = suffix; textSize = 16f })
+                addView(LinearLayout(activity).apply {
+                    addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    if (suffix.isNotEmpty()) addView(TextView(activity).apply { text = suffix; textSize = 16f })
+                })
+                // Yer daralınca (klavye) bu bölüm küçülür ve kaydırılır
+                if (below != null) addView(below, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             })
             .setPositiveButton("Kaydet", null).setNegativeButton("Vazgeç", null).create()
         d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
@@ -60,16 +73,41 @@ class CategoryDialogs(private val activity: Activity) {
             val name = input.text.toString().trim()
             val problem = check(name)
             if (problem != null) { input.error = problem; return@setOnClickListener }
-            try { done(name); d.dismiss() } catch (e: Exception) { input.error = e.message }
+            try {
+                done(name)
+                activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
+                d.dismiss()
+            } catch (e: Exception) { input.error = e.message }
         }
     }
 
-    /** [parent] null ise ana kategori oluşturur. [done] yeni kategorinin yolunu alır. */
-    fun create(parent: String? = null, done: (String) -> Unit) =
-        askName(if (parent == null) "Yeni kategori" else "\"${parent.leaf}\" içinde yeni klasör", null, parent) {
-            val path = parent.child(it)
+    /** Mevcut kategorileri de gösterir; yenisi en üste ya da seçilenin içine açılır. [done] yeni kategorinin yolunu alır. */
+    fun create(parent: String? = null, done: (String) -> Unit) {
+        val places = listOf<String?>(null) + tree()
+        var place = parent
+        val list = if (places.size == 1) null else LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply { text = "Nerede oluşturulsun?"; textSize = 14f; setPadding(0, paddingTop + 16, 0, 0) })
+            val group = RadioGroup(activity)
+            for (p in places) group.addView(RadioButton(activity).apply {
+                id = View.generateViewId()
+                text = p?.shownPath ?: "Ana kategoriler (en üst)"
+                textSize = 16f
+                setOnClickListener { place = p }
+            }, RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT)
+            val at = places.indexOf(parent).coerceAtLeast(0)
+            group.check(group.getChildAt(at).id)
+            addView(ScrollView(activity).apply {
+                addView(group)
+                isScrollbarFadingEnabled = false
+                post { scrollTo(0, group.getChildAt(at).top) }
+            })
+        }
+        ask("Yeni kategori", null, "Örneğin: Çiçekler", "", { store.problemWith(it, null, place) }, list) {
+            val path = place.child(it)
             store.create(path); done(path)
         }
+    }
 
     /** Kategorileri ağaç sırasıyla verir: her kategori üst kategorisinin hemen altında. */
     private fun tree(parent: String? = null): List<String> {
