@@ -83,7 +83,8 @@ class CategoryDialogs(private val activity: Activity) {
 
     /** Mevcut kategorileri de gösterir; yenisi en üste ya da seçilenin içine açılır. [done] yeni kategorinin yolunu alır. */
     fun create(parent: String? = null, done: (String) -> Unit) {
-        val places = listOf<String?>(null) + tree()
+        // İçinde bulunulan kategori en başta; uzun listede seçili satır gözden kaçmasın
+        val places = (listOf(parent, null) + tree()).distinct()
         var place = parent
         val list = if (places.size == 1) null else LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -95,12 +96,10 @@ class CategoryDialogs(private val activity: Activity) {
                 textSize = 16f
                 setOnClickListener { place = p }
             }, RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT)
-            val at = places.indexOf(parent).coerceAtLeast(0)
-            group.check(group.getChildAt(at).id)
+            group.check(group.getChildAt(0).id)
             addView(ScrollView(activity).apply {
                 addView(group)
                 isScrollbarFadingEnabled = false
-                post { scrollTo(0, group.getChildAt(at).top) }
             })
         }
         ask("Yeni kategori", null, "Örneğin: Çiçekler", "", { store.problemWith(it, null, place) }, list) {
