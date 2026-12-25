@@ -2,20 +2,23 @@ package com.vp3viewer.app
 
 /**
  * Desenlerin bulunduğu klasörlerin ağacı; içinde (alt klasörleriyle birlikte) desen olmayan klasörler yoktur.
- * Klasör null ise en üsttür: tek depolama birimi varsa onun içi, birden çoksa birimlerin listesi.
+ * Klasör null ise en üsttür: telefonun ana klasörleri ve yanlarında takılı bellekler (USB, SD kart).
+ *
+ * @param main telefonun kendi belleği
+ * @param drives takılı bellekler; içlerinde desen olmasa da listelenir
  */
-class FolderTree(files: List<String>, roots: Collection<String>) {
+class FolderTree(files: List<String>, val main: String, private val drives: List<String> = emptyList()) {
     private val direct = HashSet<String>()
     private val totals = HashMap<String, Int>()
     private val inside = HashMap<String, LinkedHashSet<String>>()
-    private val tops = LinkedHashSet<String>()
+    private val roots = drives + main
 
     init {
         for (f in files) {
             var dir = f.substringBeforeLast('/')
+            // Çıkarılmış bellekteki desenler
+            val root = roots.filter { dir == it || dir.startsWith("$it/") }.maxByOrNull { it.length } ?: continue
             direct.add(dir)
-            val root = roots.filter { dir == it || dir.startsWith("$it/") }.maxByOrNull { it.length } ?: dir
-            tops.add(root)
             totals.merge(dir, 1, Int::plus)
             while (dir != root) {
                 val parent = dir.substringBeforeLast('/')
@@ -26,16 +29,10 @@ class FolderTree(files: List<String>, roots: Collection<String>) {
         }
     }
 
-    /** Tek depolama birimi varsa o; en üstte onun içi gösterilir */
-    val single get() = tops.singleOrNull()
-
     /** Alt klasörleriyle birlikte desen sayısı */
     fun total(dir: String) = totals[dir] ?: 0
 
-    fun folders(dir: String?): List<String> {
-        val here = dir ?: single ?: return tops.toList()
-        return inside[here].orEmpty().toList()
-    }
+    fun folders(dir: String?): List<String> = (if (dir == null) drives else emptyList()) + inside[dir ?: main].orEmpty()
 
     /** İçinde desen olmayan ve tek alt klasörü bulunan ara klasör ("Android/media/…" gibi) */
     private fun passing(dir: String) = dir !in direct && inside[dir]?.size == 1
@@ -49,9 +46,9 @@ class FolderTree(files: List<String>, roots: Collection<String>) {
 
     /** Üst klasör; en üstteyse null. Listeden düşmüş (boşalmış) klasörde de çalışır. */
     private fun parent(dir: String): String? {
-        if (dir in tops) return null
+        if (dir in roots) return null
         val p = dir.substringBeforeLast('/', "")
-        return p.takeIf { it.isNotEmpty() && it != single && tops.any { t -> it == t || it.startsWith("$t/") } }
+        return p.takeIf { it != main && roots.any { t -> it == t || it.startsWith("$t/") } }
     }
 
     /** Geri: [enter] ile atlanan ara klasörler geri çıkarken de atlanır. */

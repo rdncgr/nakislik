@@ -5,6 +5,10 @@ import android.view.Gravity
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import com.google.android.material.color.MaterialColors
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -86,7 +90,19 @@ class MainActivity : AppCompatActivity() {
     /** Telefon sekmesinde içine girilen klasörün yolu */
     private var folder: String? = null
     private var roots: Map<File, String> = emptyMap()
-    private var tree = FolderTree(emptyList(), emptyList())
+    private var tree = FolderTree(emptyList(), "")
+    /** Takılı USB bellek ve SD kartların klasörleri */
+    private val drives get() = roots.keys.map { it.path } - tree.main
+    /** Takılı ama okunamayan bellekler */
+    private var unreadable: Map<String, String> = emptyMap()
+    /** USB bellek takılınca ya da çıkarılınca liste kendiliğinden yenilenir */
+    private val plugged = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (tab != Tab.PHONE || !Device.allowed(this@MainActivity)) return
+            selection?.finish()
+            load()
+        }
+    }
     /** Telefon sekmesinde klasör ağacında mı geziliyor */
     private val inTree get() = tab == Tab.PHONE && prefs.folders && !favorites
     /** Gösterilen yer ve her yerin son kaydırma konumu: geri dönünce liste kaldığı yerden sürer */
@@ -126,7 +142,7 @@ class MainActivity : AppCompatActivity() {
             format.visibility = if (e.isDir) View.GONE else View.VISIBLE
             format.text = Formats.extension(e.name).uppercase(Locale.ROOT)
             when {
-                e.isDir -> { thumb.tag = null; thumb.setImageResource(R.drawable.ic_folder) }
+                e.isDir -> { thumb.tag = null; thumb.setImageResource(if (tab == Tab.PHONE && (e.docId in unreadable || e.docId in drives)) R.drawable.ic_usb else R.drawable.ic_folder) }
                 !Formats.isReadable(e.name) -> { thumb.tag = null; thumb.setImageResource(R.drawable.ic_design) }
                 else -> Library.loadThumb(this@MainActivity, e, thumb, fabric) { describe(v, e) }
             }
@@ -245,6 +261,11 @@ class MainActivity : AppCompatActivity() {
         if (prefs.fabric != fabric) settingsChanged() // önizleme ekranında değişmiş olabilir
         Drive.listener = ::updateDrive
         updateDrive()
+        ContextCompat.registerReceiver(this, plugged, IntentFilter().apply {
+            for (a in listOf(Intent.ACTION_MEDIA_MOUNTED, Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_REMOVED,
+                Intent.ACTION_MEDIA_BAD_REMOVAL, Intent.ACTION_MEDIA_UNMOUNTABLE)) addAction(a)
+            addDataScheme("file")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private var left = false
@@ -262,6 +283,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        unregisterReceiver(plugged)
         Drive.listener = null
     }
 
@@ -342,7 +364,7 @@ class MainActivity : AppCompatActivity() {
         for (step in steps) {
             if (step != null) row.addView(TextView(this).apply { text = "›"; textSize = 16f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
             row.addView(TextView(this).apply {
-                text = if (inCategories) step?.leaf ?: "Kategoriler" else if (step != null) folderTitle(step) else if (tree.single != null) "Telefon" else "Klasörler"
+                text = if (inCategories) step?.leaf ?: "Kategoriler" else if (step != null) folderTitle(step) else "Telefon"
                 textSize = 15f
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(pad, 0, pad, 0)
@@ -452,7 +474,9 @@ class MainActivity : AppCompatActivity() {
     private fun namePlaces(entries: List<Entry>, roots: Map<File, String>) {
         for (e in entries) if (e.place == null) {
             val dir = File(e.docId).parentFile ?: continue
+            val drive = roots.entries.drop(1).firstOrNull { dir != it.key && dir.startsWith(it.key) }?.value
             e.place = roots[dir] ?: when {
+                drive != null -> "$drive · ${folderName(dir)}"
                 "/com.whatsapp.w4b/" in e.docId -> "WhatsApp Business"
                 "/com.whatsapp/" in e.docId || dir.name.startsWith("WhatsApp") -> "WhatsApp"
                 else -> folderName(dir)
@@ -467,13 +491,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun phoneView(): List<Entry> {
         if (!inTree) return device
-        val here = folder ?: tree.single
+        val here = folder ?: tree.main
         return tree.folders(folder).map { dir ->
             val inside = tree.folders(tree.enter(dir)).size
-            Entry(folderTitle(dir), dir, Uri.EMPTY, true, 0, under(dir).maxOf { it.modified }).also { e ->
-                e.note = listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, "${tree.total(dir)} desen").joinToString(" · ")
+            Entry(folderTitle(dir), dir, Uri.EMPTY, true, 0, under(dir).maxOfOrNull { it.modified } ?: 0).also { e ->
+                e.note = listOfNotNull("$inside alt klasör".takeIf { inside > 0 }, tree.total(dir).let { if (it == 0) "Desen yok" else "$it desen" }).joinToString(" · ")
             }
-        } + device.filter { it.docId.substringBeforeLast('/') == here }
+        } + (if (folder == null) unreadable.keys.toList() else emptyList()).map { Entry(it, it, Uri.EMPTY, true, 0, 0).apply { note = "Okunamıyor" } } + device.filter { it.docId.substringBeforeLast('/') == here }
     }
 
     // ---------- Kategoriler ve yedek ----------
@@ -594,6 +618,7 @@ class MainActivity : AppCompatActivity() {
     private fun deleteFolders(dirs: List<File>) {
         val inside = tree.below(dirs.map { it.path }).map(::File)
         val count = dirs.sumOf { tree.total(it.path) }
+        if (count == 0) { message("Burada silinecek desen yok."); return }
         val subs = inside.size - dirs.size
         val what = (if (dirs.size == 1) "\"${folderTitle(dirs[0].path)}\" klasöründeki" else "${dirs.size} klasördeki") + (if (subs > 0) " ve $subs alt klasöründeki" else "") + " $count desen"
         confirm("$what telefondan kalıcı olarak silinsin mi?\n\nBu işlem geri alınamaz. Kategorilere eklediğiniz kopyalar durur." +
@@ -648,6 +673,7 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
         when {
             e.isDir && inCategories -> { favorites = false; category = e.docId; changePlace() }
+            e.isDir && e.docId in unreadable -> message(unreadable[e.docId]!!)
             e.isDir -> { folder = tree.enter(e.docId); changePlace(rescan = false) }
             picking -> if (Formats.isReadable(e.name)) {
                 scrolls[place] = grid.firstVisiblePosition to ((grid.getChildAt(0)?.top ?: 0) - grid.paddingTop)
@@ -819,6 +845,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         progress.visibility = View.VISIBLE
+        var blocked = emptyMap<String, String>()
         thread {
             fun show(list: List<Entry>, roots: Map<File, String>, last: Boolean) = runOnUiThread {
                 if (token != loadToken || isDestroyed) return@runOnUiThread
@@ -827,7 +854,10 @@ class MainActivity : AppCompatActivity() {
                 if (phone) {
                     this.roots = roots
                     if (!same) device = list
-                    tree = FolderTree(device.map { it.docId }, roots.keys.map { it.path })
+                    unreadable = blocked
+                    tree = roots.keys.map { it.path }.let { FolderTree(device.map { it.docId }, it.first(), it.drop(1)) }
+                    // İçinde gezilen bellek çıkarıldı
+                    if (folder != null && roots.keys.none { File(folder!!).startsWith(it) }) { folder = null; changePlace(rescan = false) }
                     all = phoneView()
                     showPath()
                 } else all = list
@@ -840,7 +870,8 @@ class MainActivity : AppCompatActivity() {
             }
             if (!phone) { show(listCategories(), emptyMap(), true); return@thread }
             val roots = Device.roots(this)
-            val known = Device.known(this)
+            blocked = Device.unreadable(this)
+            val known = Device.present(Device.known(this), roots.keys)
             namePlaces(known, roots)
             if (known.isNotEmpty()) show(known, roots, false)
             val found = Device.scan(this)
@@ -865,6 +896,9 @@ class MainActivity : AppCompatActivity() {
             Sort.SIZE -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.let { maxOf(it.w, it.h) } ?: Float.MAX_VALUE }.then(byName)
             Sort.STITCHES -> compareBy<Entry> { e -> e.info?.takeIf { it.ok }?.stitches ?: Int.MAX_VALUE }.then(byName)
         }
+        // Önce takılı bellekler, sonra klasörler
+        val usb = if (inTree) drives.toSet() + unreadable.keys else emptySet()
+        val first = compareBy<Entry>({ !it.isDir }, { it.docId !in usb })
         val notes = Drive.notes(this)
         // Klasörde arama alt klasörlere de bakar
         val source = if (inTree && query.isNotEmpty()) all.filter { it.isDir } + under(folder) else all
@@ -876,10 +910,10 @@ class MainActivity : AppCompatActivity() {
                 (hoop == null || e.isDir || e.info?.let { it.ok && hoop.fit(it.w, it.h) != Hoop.Fit.NO } == true)
         }
         shown = try {
-            items.sortedWith(compareBy<Entry> { !it.isDir }.then(order))
+            items.sortedWith(first.then(order))
         } catch (_: IllegalArgumentException) {
             // Sıralama sürerken arka plan bir özeti doldurdu; sonraki yenilemede düzelir
-            items.sortedWith(compareBy<Entry> { !it.isDir }.then(byName))
+            items.sortedWith(first.then(byName))
         }
         adapter.notifyDataSetChanged()
         scrollTo?.takeIf { shown.isNotEmpty() }?.let { (at, top) -> grid.setSelectionFromTop(at.coerceAtMost(shown.lastIndex), top); scrollTo = null }

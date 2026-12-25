@@ -70,6 +70,25 @@ object Device {
         return out
     }
 
+    /** Takılı olduğu halde içi okunamayan bellekler: ad → açıklama */
+    fun unreadable(c: Context): Map<String, String> {
+        val open = roots(c).values
+        return c.getSystemService(StorageManager::class.java).storageVolumes.filter { !it.isPrimary }.mapNotNull { v ->
+            val label = v.getDescription(c) ?: "Harici bellek"
+            val why = when (v.state) {
+                Environment.MEDIA_UNMOUNTABLE, Environment.MEDIA_NOFS ->
+                    "Telefon bu belleğin biçimini desteklemiyor. Bellek FAT32 ya da exFAT olmalı; biçimlendirmek içindekileri siler."
+                Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY ->
+                    "Telefon bu belleğin içini uygulamalara doğrudan açmıyor. \"Aç\" düğmesiyle bellekteki dosyayı tek tek seçebilirsiniz."
+                else -> return@mapNotNull null
+            }
+            if (label in open) null else label to why
+        }.toMap()
+    }
+
+    /** Ana bellek ve takılı bellekler dışında kalan (çıkarılmış) dosyaları ayıklar. */
+    fun present(list: List<Entry>, roots: Collection<File>) = list.filter { e -> roots.any { e.docId.startsWith(it.path + "/") } }
+
     private fun cache(c: Context) = File(c.cacheDir, "cihaz.txt")
 
     /** Tarama bitene kadar gösterilecek son liste */
