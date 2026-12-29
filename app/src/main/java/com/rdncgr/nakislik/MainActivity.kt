@@ -287,6 +287,11 @@ class MainActivity : AppCompatActivity() {
         updateDrive()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ads.resized()
+    }
+
     override fun onDestroy() {
         unregisterReceiver(plugged)
         ads.stop()

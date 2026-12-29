@@ -16,6 +16,9 @@ val testApp = "ca-app-pub-3940256099942544~3347511713"
 val testBanner = "ca-app-pub-3940256099942544/9214589741"
 val realAds = secret("admobUygulama").isNotEmpty() && secret("admobSerit").isNotEmpty()
 val forPlay = gradle.startParameter.taskNames.any { "bundle" in it.lowercase() }
+require(realAds || !forPlay || gradle.startParameter.taskNames.none { "assemble" in it.lowercase() }) {
+    "AdMob kimlikleri boşken APK ve Play paketi ayrı ayrı derlenmeli (Play paketinde reklam kapalıdır)"
+}
 
 android {
     namespace = "com.rdncgr.nakislik"

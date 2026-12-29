@@ -25,13 +25,16 @@ class Ads(private val activity: AppCompatActivity, private val holder: ViewGroup
     private companion object {
         val on = BuildConfig.AD_BANNER.isNotEmpty()
         const val RETRY_MS = 60_000L
+        const val MIN_HEIGHT_DP = 480
     }
 
     private val consent: ConsentInformation? = if (on) UserMessagingPlatform.getConsentInformation(activity) else null
     private var view: AdView? = null
     private var started = false
+    private var ready = false
     private var loaded = false
     private var wanted = false
+    private var width = 0
 
     /** Kullanıcı kararını sonradan değiştirebilmeli (GDPR) */
     val hasChoices get() = consent?.privacyOptionsRequirementStatus == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
@@ -46,10 +49,13 @@ class Ads(private val activity: AppCompatActivity, private val holder: ViewGroup
 
     fun showChoices() = UserMessagingPlatform.showPrivacyOptionsForm(activity) { begin() }
 
+    /** Yatay tutulan telefonda şerit listeyi kapatır; orada hiç gösterilmez */
+    private val room get() = activity.resources.configuration.screenHeightDp >= MIN_HEIGHT_DP
+
     /** Şerit yalnızca ekranda desen varken görünür */
     fun want(show: Boolean) {
         wanted = show
-        holder.visibility = if (show && loaded) View.VISIBLE else View.GONE
+        holder.visibility = if (show && loaded && room) View.VISIBLE else View.GONE
     }
 
     private fun begin() {
@@ -57,17 +63,17 @@ class Ads(private val activity: AppCompatActivity, private val holder: ViewGroup
         started = true
         thread {
             MobileAds.initialize(activity.applicationContext, InitializationConfig.Builder(BuildConfig.AD_APP).build())
-            activity.runOnUiThread(::load)
+            activity.runOnUiThread { ready = true; load() }
         }
     }
 
     private fun load() {
-        if (activity.isDestroyed) return
+        if (activity.isDestroyed || !room) return
         view?.destroy()
         val ad = AdView(activity).also { view = it }
         holder.removeAllViews()
         holder.addView(ad)
-        val width = activity.resources.configuration.screenWidthDp
+        width = activity.resources.configuration.screenWidthDp
         val size = if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             AdSize.Companion.getLandscapeAnchoredAdaptiveBannerAdSize(activity, width) else AdSize.Companion.getPortraitAnchoredAdaptiveBannerAdSize(activity, width)
         ad.loadAd(BannerAdRequest.Builder(BuildConfig.AD_BANNER, size).build(), object : AdLoadCallback<BannerAd> {
@@ -78,8 +84,13 @@ class Ads(private val activity: AppCompatActivity, private val holder: ViewGroup
         })
     }
 
-    /** Ekran döndü: şerit yeni genişliğe göre yeniden istenir */
-    fun resized() { if (loaded) { loaded = false; want(wanted); load() } }
+    /** Ekran döndü ya da pencere boyutu değişti: şerit yeni genişliğe göre yeniden istenir */
+    fun resized() {
+        val reload = ready && room && width != activity.resources.configuration.screenWidthDp
+        if (reload) loaded = false
+        want(wanted)
+        if (reload) load()
+    }
 
     fun stop() { view?.destroy(); view = null }
 }
