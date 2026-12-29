@@ -1,0 +1,34 @@
+See the designs you download for your embroidery machine right on your phone, no computer needed. Nakışlık finds the embroidery files on your phone, SD card and USB drive, shows them like a photo gallery and helps you keep them in order.
+
+KNOW A DESIGN BEFORE YOU SEW IT
+• Realistic stitch preview of VP3, PES, PEC, DST, JEF, HUS, SHV, EXP, XXX, SEW, PCS and 10o files
+• Size, stitch count, color order and estimated sewing time
+• See whether a design fits a 120 × 120, 260 × 200, 360 × 200 or 360 × 350 mm hoop
+• Watch it sew: play the design back in stitching order
+• Change the fabric color to see how the design will look on it
+
+KEEP YOUR FILES IN ORDER
+• Browse folders, sort by name, date, size or stitch count, and filter by hoop
+• Rename, delete and find extra copies of the same design
+• Extract designs straight from ZIP, RAR and 7z archives
+• Copy designs to a USB drive; every file is verified after it is written
+• Create categories, mark favorites and add notes
+
+ADD TEXT, COMBINE DESIGNS
+• Write satin stitch lettering with 24 built-in fonts or your own font
+• Move, rotate and resize text and designs in the hoop, with alignment guides
+• Save the result as a new VP3 file; your original design never changes
+
+BACK UP
+• If you like, back up your categories to your own Google Drive and restore them on a new phone
+
+PRIVACY
+No account needed. Your files are never sent to the developer. The app shows a single ad banner; there are no ads on the design and lettering screens. The source code is open.
+
+WHY DOES IT NEED FILE ACCESS?
+Embroidery files don't count as photos or documents, so Android doesn't list them for apps. The app needs "All files access" to find and manage designs in every folder, on the SD card and on USB drives. You can still open files one by one without it.
+
+NOTES
+• VP4, VIP and DHV files are listed but can't be previewed.
+• DST, EXP and 10o files don't contain thread colors, so placeholder colors are shown.
+• Nakışlık is an independent app. Machine brands and file formats mentioned belong to their owners.

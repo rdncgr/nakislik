@@ -19,11 +19,11 @@
         android:background="@drawable/round_image"
         android:clipToOutline="true">
 
-        <com.vp3viewer.app.ComposeView
+        <com.rdncgr.nakislik.ComposeView
             android:id="@+id/canvas"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:contentDescription="Kasnak ve katmanlar" />
+            android:contentDescription="@string/hoop_and_layers" />
 
         <ProgressBar
             android:id="@+id/progress"
@@ -61,7 +61,7 @@
                 style="@style/Widget.Material3.Chip.Assist"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Yazı"
+                android:text="@string/text"
                 app:chipIcon="@drawable/ic_add"
                 app:chipIconTint="?attr/colorPrimary" />
 
@@ -70,7 +70,7 @@
                 style="@style/Widget.Material3.Chip.Assist"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Desen"
+                android:text="@string/design"
                 app:chipIcon="@drawable/ic_add"
                 app:chipIconTint="?attr/colorPrimary" />
 
@@ -79,7 +79,7 @@
                 style="@style/Widget.Material3.Chip.Assist"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Katmanlar"
+                android:text="@string/layers_2"
                 app:chipIcon="@drawable/ic_layers"
                 app:chipIconTint="?attr/colorPrimary" />
 
@@ -124,7 +124,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:contentDescription="Boyut"
+                android:contentDescription="@string/size"
                 android:valueFrom="6"
                 android:valueTo="120"
                 app:labelBehavior="gone" />
@@ -134,7 +134,7 @@
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Yazıyı düzenle"
+                android:contentDescription="@string/edit_text"
                 android:src="@drawable/ic_edit" />
         </LinearLayout>
 
@@ -171,7 +171,7 @@
             android:layout_height="56dp"
             android:layout_marginEnd="8dp"
             android:enabled="false"
-            android:text="Kaydet" />
+            android:text="@string/save" />
 
         <Button
             android:id="@+id/send"
@@ -179,6 +179,6 @@
             android:layout_height="56dp"
             android:layout_weight="1"
             android:enabled="false"
-            android:text="Kaydet ve makineye gönder" />
+            android:text="@string/save_and_send_to_machine" />
     </LinearLayout>
 </LinearLayout>

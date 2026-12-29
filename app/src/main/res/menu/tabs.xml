@@ -1,5 +1,5 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@+id/tab_phone" android:icon="@drawable/ic_phone" android:title="Telefon" />
-    <item android:id="@+id/tab_categories" android:icon="@drawable/ic_categories" android:title="Kategoriler" />
-    <item android:id="@+id/tab_backup" android:icon="@drawable/ic_cloud" android:title="Yedek" />
+    <item android:id="@+id/tab_phone" android:icon="@drawable/ic_phone" android:title="@string/phone" />
+    <item android:id="@+id/tab_categories" android:icon="@drawable/ic_categories" android:title="@string/categories" />
+    <item android:id="@+id/tab_backup" android:icon="@drawable/ic_cloud" android:title="@string/backup" />
 </menu>

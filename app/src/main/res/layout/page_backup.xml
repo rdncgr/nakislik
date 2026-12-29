@@ -65,14 +65,14 @@
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:text="Yedekten geri yükle" />
+            android:text="@string/restore_from_backup" />
 
         <Button
             android:id="@+id/backup_disconnect"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:text="Bağlantıyı kes" />
+            android:text="@string/disconnect_drive" />
 
         <TextView
             android:id="@+id/backup_note"

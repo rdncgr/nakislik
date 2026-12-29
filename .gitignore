@@ -6,3 +6,7 @@ local.properties
 *.iml
 .kotlin/
 app/imza.keystore
+app/yukleme.keystore
+yayin.properties
+*.keystore
+*.jks
