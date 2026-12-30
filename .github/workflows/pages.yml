@@ -2,7 +2,7 @@
 name: Pages
 on:
   push:
-    branches: [main]
+    branches: [main, surum-5.0]
     paths: [web/**, .github/workflows/pages.yml]
   workflow_dispatch:
 permissions:
